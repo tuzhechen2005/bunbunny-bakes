@@ -44,16 +44,15 @@ export async function POST(request: Request): Promise<Response> {
     const now = new Date();
     const cart = mergeLines(body.items);
     let couponPreview: Awaited<ReturnType<typeof quoteDrawCoupon>> | { valid: false; reason: string } | null = null;
-    if (body.couponCode !== undefined) {
-      const secret = process.env.IP_HASH_SECRET;
-      if (!secret) throw new Error('Missing IP hash configuration');
-      await rateLimitDraw(prisma, hashIp(clientIp(request), secret), now, 'availability');
-      if (body.pickupDate) {
-        try { couponPreview = await quoteDrawCoupon(prisma, body, now); }
-        catch (e) {
-          if (!(e instanceof AppError)) throw e;
-          couponPreview = { valid: false, reason: e.code };
-        }
+    if (body.couponCode?.trim()) {
+      try {
+        const secret = process.env.IP_HASH_SECRET;
+        if (!secret) throw new Error('Missing IP hash configuration');
+        await rateLimitDraw(prisma, hashIp(clientIp(request), secret), now, 'availability');
+        if (body.pickupDate) couponPreview = await quoteDrawCoupon(prisma, body, now);
+      } catch (e) {
+        if (!(e instanceof AppError)) throw e;
+        couponPreview = { valid: false, reason: e.code };
       }
     }
     const validPreview = couponPreview?.valid ? couponPreview : null;

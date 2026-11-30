@@ -4,7 +4,7 @@ import type { DrawCoupon } from '@/generated/prisma/client';
 import type { CartLine, LocalDate } from '@/domain/types';
 import { localDateOf } from '@/domain/dates';
 import { couponMath } from '@/domain/draw';
-import { drawIdentity, drawCodeValue, drawUnavailable } from './draw';
+import { drawIdentity, drawCodeValue, drawUnavailable, lockDraw, isDrawCodeRetired } from './draw';
 import { writeAudit } from './audit';
 import { AppError } from './errors';
 export async function findOrderCoupon(db: DbClient | Tx, code: string, wechatId: string, date: LocalDate, now: Date, orderId?: string) {
@@ -52,10 +52,16 @@ export async function returnOrderCoupon(tx: Tx, order: {
 }, now: Date) {
     if (!order.couponId)
         return;
-    const c = await tx.drawCoupon.findUnique({ where: { id: order.couponId } });
+    await lockDraw(tx);
+    const c = await tx.drawCoupon.findUnique({ where: { id: order.couponId }, include: { drawCode: true } });
     if (!c)
         return;
-    await tx.drawCoupon.updateMany({ where: { id: c.id, status: 'REDEEMED', redeemedOrderId: order.id }, data: { status: c.voided || now > c.expiresAt ? 'EXPIRED' : 'AVAILABLE', redeemedOrderId: null } });
+    const retired = await isDrawCodeRetired(tx, c.drawCode);
+    const changed = await tx.drawCoupon.updateMany({ where: { id: c.id, status: 'REDEEMED', redeemedOrderId: order.id }, data: { status: retired || c.voided || now > c.expiresAt ? 'EXPIRED' : 'AVAILABLE', voided: c.voided || retired, redeemedOrderId: null } });
+    if (changed.count && retired && !c.voided) {
+        await writeAudit(tx, { actor: 'SYSTEM', action: 'draw.coupon.void', entityType: 'DrawCoupon', entityId: c.id,
+            before: { status: c.status }, after: { status: 'EXPIRED', voided: true, orderId: c.drawCode.orderId }, at: now });
+    }
 }
 export async function removeOrderCoupon(tx: Tx, order: {
     id: string;
@@ -95,7 +101,9 @@ export async function restoreOrderCoupon(tx: Tx, order: {
         await removeOrderCoupon(tx, order, now);
         return;
     }
+    const pricing = orderCouponPricing(valid, order.subtotalCents, order.deliveryFeeCents);
     await redeemOrderCoupon(tx, valid, order.id, now);
+    await tx.order.update({ where: { id: order.id }, data: { discountCents: pricing.discountCents, totalCents: pricing.totalCents } });
 }
 
 // Gifts are preorder lines; GROUP gifts must reserve complete cakes.
