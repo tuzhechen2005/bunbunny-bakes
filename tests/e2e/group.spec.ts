@@ -141,4 +141,45 @@ test.describe("拼单 (customer)", () => {
     await expect(page.locator(`[data-testid="cart-line"][data-product-id="${BREAD.id}"]`).getByTestId("line-stock")).toHaveText("现货");
     await expect(page.getByTestId("group-choice")).toHaveCount(0);
   });
+
+  test("a blocked date names the line that blocks it, and one tap takes that line out (owner 11/29)", async ({ page }) => {
+    await mock(page);
+    // Registered last, so it wins over the mock's availability.
+    await page.route("**/api/availability", (r) => {
+      const items = (r.request().postDataJSON() as { items: { productId: string }[] }).items;
+      const hasBasque = items.some((i) => i.productId === BASQUE.id);
+      r.fulfill({
+        json: {
+          orderingEnabled: true,
+          pricing: { subtotalCents: 848, deliveryFeeCents: 0, totalCents: 848, freeDeliveryGapCents: 0 },
+          cartProblems: [],
+          dates: [
+            hasBasque
+              ? { date: "2026-11-17", state: "FULL", soldOutFlavorIds: [PLAIN], groupPools: [pool("2026-11-17", PLAIN, 3)] }
+              : { date: "2026-11-17", state: "AVAILABLE", cutoffAt: "2026-11-17T02:00:00Z", cutoffLabel: "截止", soldOutFlavorIds: [] },
+            hasBasque
+              ? { date: "2026-11-19", state: "WEEKDAY", soldOutFlavorIds: [] }
+              : { date: "2026-11-19", state: "AVAILABLE", cutoffAt: "2026-11-19T02:00:00Z", cutoffLabel: "截止", soldOutFlavorIds: [] },
+          ],
+        },
+      });
+    });
+    await page.goto("/");
+    await page.evaluate(
+      ([k, v]) => localStorage.setItem(k, v),
+      [CART_KEY, JSON.stringify([{ productId: BASQUE.id, flavorId: PLAIN, qty: 1 }, { productId: BREAD.id, qty: 1 }])] as const,
+    );
+    await page.goto("/checkout");
+    const tue = page.locator('[data-testid="date-card"][data-date="2026-11-17"]');
+    const thu = page.locator('[data-testid="date-card"][data-date="2026-11-19"]');
+    // The flavour is on the 周二 rotation: Thursday says so instead of 已满.
+    await expect(thu).toContainText("巴斯克蛋糕 · 经典原味仅周二");
+    await expect(tue).toContainText("巴斯克蛋糕 · 经典原味已满");
+    await thu.click();
+    const row = page.getByTestId("blocker-row");
+    await expect(row).toContainText("巴斯克蛋糕 · 经典原味仅周二，11/19 周四 订不了");
+    await row.getByTestId("hint-apply").click();
+    expect(await page.evaluate((k) => JSON.parse(localStorage.getItem(k) ?? "[]"), CART_KEY)).toEqual([{ productId: BREAD.id, qty: 1 }]);
+    await expect(thu).toHaveAttribute("data-state", "AVAILABLE");
+  });
 });

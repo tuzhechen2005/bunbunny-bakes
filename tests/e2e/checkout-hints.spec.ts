@@ -69,8 +69,12 @@ test.describe("checkout hints", () => {
   test("a WEEKDAY date reads like an unavailable date with the reason", async ({ page }) => {
     await mock(page, () => [open("2026-11-04"), { date: "2026-11-05", state: "WEEKDAY" }]);
     await seed(page, [{ productId: "p-puff", qty: 1 }]);
-    await expect(card(page, "2026-11-05")).toBeDisabled();
     await expect(card(page, "2026-11-05")).toContainText("泡芙仅周三");
+    // Owner 11/29: tapping it explains and offers to take the blocking line out; it is never selected.
+    await card(page, "2026-11-05").click();
+    await expect(card(page, "2026-11-05")).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByTestId("blocker-row")).toContainText("泡芙仅周三，11/5 周四 订不了");
+    await expect(page.getByTestId("blocker-row").getByTestId("hint-apply")).toHaveText("去掉泡芙");
   });
 
   test("REDUCE: one tap removes the pieces and selects the date", async ({ page }) => {

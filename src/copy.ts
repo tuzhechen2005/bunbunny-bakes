@@ -197,6 +197,12 @@ export const copy = {
       blockedUnavailable: "有商品暂停供应，请先移除",
       /** Date card reason of a WEEKDAY date, e.g. "泡芙仅周三" */
       stateWeekday: "{name}仅{days}",
+      /** Owner 11/29: the line that blocks a date. */
+      stateFlavorFull: "{name}已满",
+      statePoolFailed: "{name}未成团",
+      stateLead: "{name}需提前 {n} 天",
+      blockerLine: "{reason}，{day} 订不了",
+      blockerRemove: "去掉{name}",
       /** Hint rows under a full / weekday date (owner-approved wording). {day} is e.g. "11/5 周四" */
       hintReduce: "去掉 {remove}，就能订 {day}",
       hintReduceApply: "改好",
