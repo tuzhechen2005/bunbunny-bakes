@@ -107,8 +107,11 @@
 .tg-slice-b {
   fill: var(--tg-slice);
 }
+.tg-slice-grand {
+  fill: var(--tg-gold);
+}
 .tg-slice-t {
-  font: 800 12.5px/1 var(--font-display), "PingFang SC", sans-serif;
+  font: 800 11px/1 var(--font-display), "PingFang SC", sans-serif;
   fill: var(--tg-ink);
 }
 .tg-hub {

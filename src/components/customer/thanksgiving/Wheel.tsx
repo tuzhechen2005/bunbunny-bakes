@@ -16,6 +16,13 @@ function iconFor(p: DrawPrizeView): string {
   return ICON.COUPON;
 }
 
+/** What fits on a slice: no 送 / 大奖 / ×1, at most 8 characters. The full name shows on the win card. */
+function wheelLabel(label: string): string {
+  const short = label.replace(/^大奖\s*/, "").replace(/^送/, "").replace(/\s*[×x]\s*1$/, "").trim();
+  return [...short].length > 8 ? [...short].slice(0, 8).join("") : short;
+}
+const isGrand = (p: DrawPrizeView) => p.label.includes("大奖");
+
 export interface WheelHandle {
   /** Turns to `slot` (at the pointer, top) and resolves when it has stopped. */
   spinTo(slot: number, reduced: boolean): Promise<void>;
@@ -64,11 +71,11 @@ export const Wheel = forwardRef<WheelHandle, { prizes: DrawPrizeView[] }>(functi
         <g ref={disc} style={{ transformOrigin: "50% 50%" }}>
           {prizes.map((p, i) => (
             <g key={p.slot}>
-              <path d={slice(i)} className={i % 2 ? "tg-slice-b" : "tg-slice-a"} />
+              <path d={slice(i)} className={isGrand(p) ? "tg-slice-grand" : i % 2 ? "tg-slice-b" : "tg-slice-a"} />
               <g transform={`rotate(${i * step} ${R} ${R})`}>
-                <image href={iconFor(p)} x={R - 17} y={30} width={34} height={34} />
-                <text x={R} y={84} textAnchor="middle" className="tg-slice-t">
-                  {p.label.length > 7 ? `${p.label.slice(0, 7)}…` : p.label}
+                <image href={iconFor(p)} x={R - 15} y={16} width={30} height={30} />
+                <text x={R} y={62} textAnchor="middle" className="tg-slice-t">
+                  {wheelLabel(p.label)}
                 </text>
               </g>
             </g>
