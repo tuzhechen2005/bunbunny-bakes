@@ -170,8 +170,9 @@ test.describe("拼单 (customer)", () => {
     await page.goto("/checkout");
     const tue = page.locator('[data-testid="date-card"][data-date="2026-11-17"]');
     const thu = page.locator('[data-testid="date-card"][data-date="2026-11-19"]');
-    await expect(thu).toContainText("巴斯克蛋糕 · 经典原味仅周二");
-    await expect(tue).toContainText("巴斯克蛋糕 · 经典原味已满");
+    // The small card names the flavour; the panel below says the whole thing.
+    await expect(thu).toContainText("经典原味仅周二");
+    await expect(tue).toContainText("经典原味已满");
 
     await tue.click();
     const row = page.getByTestId("blocker-row");

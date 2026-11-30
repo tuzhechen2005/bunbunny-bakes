@@ -699,11 +699,13 @@ export function CheckoutPage() {
     if (option.state === "AVAILABLE" || option.state === "DELIVERY_FULL") return undefined;
     const wd = weekdayOf(option.date);
     const preorder = lines.filter((l) => !l.stockLotId);
+    // The date card is small: a flavoured line goes by its flavour there; the panel below has the full name.
+    const cardName = (l: (typeof lines)[number]) => (l.flavorId ? l.product.flavors?.find((f) => f.id === l.flavorId)?.name : undefined) ?? l.product.name;
     for (const l of preorder) {
       const flavor = l.flavorId ? l.product.flavors?.find((f) => f.id === l.flavorId) : undefined;
       const days = flavor?.pickupWeekdays?.length ? flavor.pickupWeekdays : l.product.pickupWeekdays;
       if (days && days.length > 0 && !days.includes(wd)) {
-        return { kind: "WEEKDAY", line: l, days, short: fill(t.stateWeekday, { name: cartLineName(l, l.product), days: weekdayList(days) }) };
+        return { kind: "WEEKDAY", line: l, days, short: fill(t.stateWeekday, { name: cardName(l), days: weekdayList(days) }) };
       }
     }
     if (option.state === "CUTOFF") {
@@ -717,9 +719,9 @@ export function CheckoutPage() {
     }
     const soldOut = new Set(option.soldOutFlavorIds ?? []);
     for (const l of preorder) {
-      if (l.flavorId && soldOut.has(l.flavorId)) return { kind: "FLAVOR_FULL", line: l, short: fill(t.stateFlavorFull, { name: cartLineName(l, l.product) }) };
+      if (l.flavorId && soldOut.has(l.flavorId)) return { kind: "FLAVOR_FULL", line: l, short: fill(t.stateFlavorFull, { name: cardName(l) }) };
       const pool = option.groupPools?.find((g) => g.productId === l.productId && (g.flavorId ?? null) === (l.flavorId ?? null));
-      if (pool?.status === "FAILED") return { kind: "POOL_FAILED", line: l, short: fill(t.statePoolFailed, { name: cartLineName(l, l.product) }) };
+      if (pool?.status === "FAILED") return { kind: "POOL_FAILED", line: l, short: fill(t.statePoolFailed, { name: cardName(l) }) };
     }
     return undefined;
   };
