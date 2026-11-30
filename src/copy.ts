@@ -1560,7 +1560,7 @@ export const copy = {
         title: "口味", hint: "有口味的商品，顾客必须先选口味；每个口味可单独设价格、限额和套餐价；商品总名额照样有效",
         name: "口味名", price: "价格", add: "加一个口味", save: "保存", up: "上移", down: "下移",
         /** D193: rotation; none chosen = every pickup day of the product. */
-        days: "可取", daysAll: "每天", daysLabel: "{name} 可取货的日子",
+        days: "可取", daysAll: "（跟商品一样）", daysNone: "至少留一天可以取货", daysLabel: "{name} 可取货的日子",
         onSale: "在售", offSale: "已下架", takeOff: "下架", putOn: "上架", empty: "还没有口味", failed: "没保存成功，请重试",
         invalid: "口味名 1–12 个字，价格填数字；每日限额填整数，套餐价填金额，都可以留空",
         dailyLimit: "每日限额", dailyLimitPlaceholder: "不限", bundlePrice: "{size} 个套餐价", bundlePricePlaceholder: "无套餐",

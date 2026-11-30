@@ -50,12 +50,17 @@ export function FlavorsPanel({ product }: Readonly<{ product: ProductDto }>) {
     if (!v) { setError(t.invalid); return; }
     if (await run(`${base}/${f.id}`, "PATCH", v)) setEditing((all) => { const next = { ...all }; delete next[f.id]; return next; });
   };
-  // D193: the flavour's own pickup weekdays, within the product's (rotation). None = every allowed day.
+  // D193: the flavour's own pickup weekdays, within the product's (rotation). Stored [] = every allowed day,
+  // shown as every chip lit; tapping a lit day takes it out, tapping an unlit one puts it back (owner 11/29).
   const allowedDays = product.pickupWeekdays.length > 0 ? product.pickupWeekdays : [0, 1, 2, 3, 4, 5, 6];
+  const daysOf = (f: FlavorDto) => {
+    const own = (f.pickupWeekdays ?? []).filter((d) => allowedDays.includes(d));
+    return own.length > 0 ? own : allowedDays;
+  };
   const toggleDay = (f: FlavorDto, d: number) => {
-    const cur = f.pickupWeekdays ?? [];
+    const cur = daysOf(f);
     const next = cur.includes(d) ? cur.filter((x) => x !== d) : [...cur, d].sort((a, b) => a - b);
-    // Every allowed day ticked is the same as none: store [].
+    if (next.length === 0) { setError(t.daysNone); return; }
     void run(`${base}/${f.id}`, "PATCH", { pickupWeekdays: next.length === allowedDays.length ? [] : next });
   };
   const move = (i: number, d: -1 | 1) => {
@@ -109,7 +114,7 @@ export function FlavorsPanel({ product }: Readonly<{ product: ProductDto }>) {
                 <div role="group" aria-label={fill(t.daysLabel, { name: f.name })} className="flex w-full flex-wrap items-center gap-1.5" data-testid={`flavor-days-${f.id}`}>
                   <span className="text-xs text-muted">{t.days}</span>
                   {allowedDays.map((d) => {
-                    const on = (f.pickupWeekdays ?? []).includes(d);
+                    const on = daysOf(f).includes(d);
                     return (
                       <button key={d} type="button" aria-pressed={on} disabled={busy} onClick={() => toggleDay(f, d)}
                         className={`h-9 min-w-11 rounded-full border px-3 text-sm ${on ? "border-accent bg-accent font-bold text-accent-ink" : "border-line"}`}>
@@ -117,7 +122,7 @@ export function FlavorsPanel({ product }: Readonly<{ product: ProductDto }>) {
                       </button>
                     );
                   })}
-                  {(f.pickupWeekdays ?? []).length === 0 ? <small className="text-muted">{t.daysAll}</small> : null}
+                  {daysOf(f).length === allowedDays.length ? <small className="text-muted">{t.daysAll}</small> : null}
                 </div>
               </li>
             );
