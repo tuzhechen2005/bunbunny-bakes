@@ -94,6 +94,7 @@ async function loadOrders(db: DbOrTx, first: LocalDate, last: LocalDate): Promis
       status: true,
       paid: true,
       paidMethod: true,
+      discountCents: true,
       totalCents: true,
       deliveryFeeCents: true,
       items: {
@@ -109,6 +110,7 @@ async function loadOrders(db: DbOrTx, first: LocalDate, last: LocalDate): Promis
     status: o.status,
     paid: o.paid,
     paidMethod: o.paidMethod,
+    discountCents: o.discountCents,
     totalCents: o.totalCents,
     deliveryFeeCents: o.deliveryFeeCents,
     items: o.items.map((i) => ({

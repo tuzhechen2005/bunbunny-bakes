@@ -64,7 +64,7 @@ async function loadOrder(db: DbClient, notification: NotificationToRender) {
 
 function itemLines(items: { productId: string; nameSnapshot: string; flavorId?: string | null; flavorName?: string | null; qty: number }[]): string[] {
   const groups = new Map<string, typeof items>();
-  for (const item of items) groups.set(item.productId, [...(groups.get(item.productId) ?? []), item]);
+  for (const item of items) { const key = `${item.productId}:${item.nameSnapshot}`; groups.set(key, [...(groups.get(key) ?? []), item]); }
   return [...groups.values()].map(group => {
     const name = group[0].nameSnapshot;
     const qty = group.reduce((n, i) => n + i.qty, 0);
@@ -91,6 +91,7 @@ async function renderNewOrder(db: DbClient, n: NotificationToRender): Promise<Re
       fee: formatCents(order.deliveryFeeCents),
       total,
     }),
+    ...(order.discountCents ? [`优惠：-${formatCents(order.discountCents)}`] : []),
     fill(t.newOrder.pickupLine, { pickupLabel, fulfillment }),
     fill(t.newOrder.noteLine, { note }),
     "",

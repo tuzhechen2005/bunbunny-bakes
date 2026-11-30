@@ -1,0 +1,245 @@
+{
+  "generator": "built-in image_gen",
+  "date": "2026-11-29",
+  "reference_note": "Requested assets-src/art/sources/hub-hero.png missing in worktree and sibling search; used its existing production WebP export as documented by assets-src/art/README.md.",
+  "references": [
+    "public/brand/logo.webp",
+    "public/brand/art/hub-hero.webp"
+  ],
+  "assets": [
+    {
+      "name": "banner-bunny",
+      "prompt": "Use case: stylized-concept. Production Bunbunny Bakes Thanksgiving art. Soft matte molded clay toys, premium simple rounded forms, warm dawn light from upper left, restrained warm cream #F6EEDC, dough #E7BF7F, cocoa #745742, pumpkin orange #E8833A, maple red #C8593D and a little gold #F2C14E. Reference images: logo is authoritative mascot identity; hub hero is clay material and mascot reference. Bunny when requested must have cream TOAST-SLICE head with flat bottom, near-vertical sides and bread shoulders, two long cocoa-lined ears, dark dot eyes, tiny omega-shaped mouth, rosy cheeks, cocoa apron. Original designs only. Genuine transparent background and clean antialiased alpha edges suitable on #FFF8EE and #E8833A, no white fringe, no floor, no exterior cast shadow, no background haze. No text, letters, numerals, watermarks, logos printed on objects, clutter, fur, glossy plastic or gore. Landscape 4:3 canvas intended for 800x600. Full bunny hugging one small whole pumpkin pie with both paws, cocoa apron visible, exactly three small maple leaves floating around it. Warm joyful gentle expression. Entire ears and feet visible, centered group fills approximately 85 percent canvas height, balanced wide composition for right edge of orange home banner. Pie has orange filling and simple crimped golden rim. No plate or additional props.",
+      "target_size": [
+        800,
+        600
+      ],
+      "transparent_background": true,
+      "generated_path": "codex-generated/exec-d1c793d8-2bfc-410b-9824-11268270cff1.png",
+      "source": "banner-bunny.png",
+      "export": "public/brand/thanksgiving/banner-bunny.webp",
+      "source_size": [
+        1448,
+        1086
+      ],
+      "source_bytes": 924912,
+      "export_bytes": 42454,
+      "alpha_extrema": [
+        0,
+        255
+      ],
+      "alpha_bbox": [
+        104,
+        45,
+        735,
+        550
+      ],
+      "export_process": "Pillow Lanczos contain; banner alpha bounds fitted within central 85% canvas; generated alpha preserved; WebP quality 85 method 6."
+    },
+    {
+      "name": "wheel-hub",
+      "prompt": "Use case: stylized-concept. Production Bunbunny Bakes Thanksgiving art. Soft matte molded clay toys, premium simple rounded forms, warm dawn light from upper left, restrained warm cream #F6EEDC, dough #E7BF7F, cocoa #745742, pumpkin orange #E8833A, maple red #C8593D and a little gold #F2C14E. Reference images: logo is authoritative mascot identity; hub hero is clay material and mascot reference. Bunny when requested must have cream TOAST-SLICE head with flat bottom, near-vertical sides and bread shoulders, two long cocoa-lined ears, dark dot eyes, tiny omega-shaped mouth, rosy cheeks, cocoa apron. Original designs only. Genuine transparent background and clean antialiased alpha edges suitable on #FFF8EE and #E8833A, no white fringe, no floor, no exterior cast shadow, no background haze. No text, letters, numerals, watermarks, logos printed on objects, clutter, fur, glossy plastic or gore. Square canvas intended for 512x512. One round clay badge for prize wheel center: thin warm pumpkin-orange circular clay disk with a cream toast-shaped bunny FACE in relief, both long ears entirely within circular badge, cocoa dot eyes, tiny omega mouth and rosy cheeks. Preserve toast face shape inside the circle. Face and ears only, no body or apron. Front view, perfectly circular badge silhouette fills 86 percent canvas, centered.",
+      "target_size": [
+        512,
+        512
+      ],
+      "transparent_background": true,
+      "generated_path": "codex-generated/exec-51f67fd7-6552-4fe8-b110-6df04b3383da.png",
+      "source": "wheel-hub.png",
+      "export": "public/brand/thanksgiving/wheel-hub.webp",
+      "source_size": [
+        1254,
+        1254
+      ],
+      "source_bytes": 1528020,
+      "export_bytes": 23348,
+      "alpha_extrema": [
+        0,
+        255
+      ],
+      "alpha_bbox": [
+        14,
+        15,
+        478,
+        485
+      ],
+      "export_process": "Pillow Lanczos contain; banner alpha bounds fitted within central 85% canvas; generated alpha preserved; WebP quality 85 method 6."
+    },
+    {
+      "name": "icon-coupon",
+      "prompt": "Use case: stylized-concept. Production Bunbunny Bakes Thanksgiving art. Soft matte molded clay toys, premium simple rounded forms, warm dawn light from upper left, restrained warm cream #F6EEDC, dough #E7BF7F, cocoa #745742, pumpkin orange #E8833A, maple red #C8593D and a little gold #F2C14E. Reference images: logo is authoritative mascot identity; hub hero is clay material and mascot reference. Bunny when requested must have cream TOAST-SLICE head with flat bottom, near-vertical sides and bread shoulders, two long cocoa-lined ears, dark dot eyes, tiny omega-shaped mouth, rosy cheeks, cocoa apron. Original designs only. Genuine transparent background and clean antialiased alpha edges suitable on #FFF8EE and #E8833A, no white fringe, no floor, no exterior cast shadow, no background haze. No text, letters, numerals, watermarks, logos printed on objects, clutter, fur, glossy plastic or gore. Square canvas intended for 256x256. One chunky cream clay discount ticket with rounded corners and semicircular notches on both short edges, a single small raised maple-red maple leaf centered on ticket. Slight diagonal tilt, subtle orange clay underside. No numbers, lettering, percent sign, dotted writing or extra decorations. Centered fills 84 percent width, readable at small game-icon size. No bunny.",
+      "target_size": [
+        256,
+        256
+      ],
+      "transparent_background": true,
+      "generated_path": "codex-generated/exec-dcf1aeb1-be63-4e38-9c26-cd7c1375cd1a.png",
+      "source": "icon-coupon.png",
+      "export": "public/brand/thanksgiving/icon-coupon.webp",
+      "source_size": [
+        1254,
+        1254
+      ],
+      "source_bytes": 996401,
+      "export_bytes": 9562,
+      "alpha_extrema": [
+        0,
+        255
+      ],
+      "alpha_bbox": [
+        12,
+        30,
+        244,
+        220
+      ],
+      "export_process": "Pillow Lanczos contain; banner alpha bounds fitted within central 85% canvas; generated alpha preserved; WebP quality 85 method 6."
+    },
+    {
+      "name": "icon-redbean",
+      "prompt": "Use case: stylized-concept. Production Bunbunny Bakes Thanksgiving art. Soft matte molded clay toys, premium simple rounded forms, warm dawn light from upper left, restrained warm cream #F6EEDC, dough #E7BF7F, cocoa #745742, pumpkin orange #E8833A, maple red #C8593D and a little gold #F2C14E. Reference images: logo is authoritative mascot identity; hub hero is clay material and mascot reference. Bunny when requested must have cream TOAST-SLICE head with flat bottom, near-vertical sides and bread shoulders, two long cocoa-lined ears, dark dot eyes, tiny omega-shaped mouth, rosy cheeks, cocoa apron. Original designs only. Genuine transparent background and clean antialiased alpha edges suitable on #FFF8EE and #E8833A, no white fringe, no floor, no exterior cast shadow, no background haze. No text, letters, numerals, watermarks, logos printed on objects, clutter, fur, glossy plastic or gore. Square canvas intended for 256x256. One round plump golden milk-streusel red-bean bun, like 奶酥红豆包, represented as simple soft matte clay. Rounded dome with a small cluster of chunky cream crumb topping and a tiny dark red-bean filling glimpse at a natural seam near front bottom. Whole bun, not sliced. Three-quarter elevated view, centered fills 84 percent width. No plate, garnish, loose crumbs or bunny.",
+      "target_size": [
+        256,
+        256
+      ],
+      "transparent_background": true,
+      "generated_path": "codex-generated/exec-da1b80e3-76b2-4a61-9199-03958f758e8c.png",
+      "source": "icon-redbean.png",
+      "export": "public/brand/thanksgiving/icon-redbean.webp",
+      "source_size": [
+        1254,
+        1254
+      ],
+      "source_bytes": 1437935,
+      "export_bytes": 11514,
+      "alpha_extrema": [
+        0,
+        255
+      ],
+      "alpha_bbox": [
+        0,
+        8,
+        250,
+        245
+      ],
+      "export_process": "Pillow Lanczos contain; banner alpha bounds fitted within central 85% canvas; generated alpha preserved; WebP quality 85 method 6."
+    },
+    {
+      "name": "icon-brulee",
+      "prompt": "Use case: stylized-concept. Production Bunbunny Bakes Thanksgiving art. Soft matte molded clay toys, premium simple rounded forms, warm dawn light from upper left, restrained warm cream #F6EEDC, dough #E7BF7F, cocoa #745742, pumpkin orange #E8833A, maple red #C8593D and a little gold #F2C14E. Reference images: logo is authoritative mascot identity; hub hero is clay material and mascot reference. Bunny when requested must have cream TOAST-SLICE head with flat bottom, near-vertical sides and bread shoulders, two long cocoa-lined ears, dark dot eyes, tiny omega-shaped mouth, rosy cheeks, cocoa apron. Original designs only. Genuine transparent background and clean antialiased alpha edges suitable on #FFF8EE and #E8833A, no white fringe, no floor, no exterior cast shadow, no background haze. No text, letters, numerals, watermarks, logos printed on objects, clutter, fur, glossy plastic or gore. Square canvas intended for 256x256. One clay creme brulee in a small fluted satin metal cup, warm silver grey modeled as soft matte clay. Golden caramelized custard top with a few restrained darker caramel patches, clean fluted cup silhouette, elevated three-quarter view. Centered fills 84 percent width. No spoon, berries, plate, steam or bunny.",
+      "target_size": [
+        256,
+        256
+      ],
+      "transparent_background": true,
+      "generated_path": "codex-generated/exec-d3e4e8c8-6de8-4e61-8b6f-552af6cdd673.png",
+      "source": "icon-brulee.png",
+      "export": "public/brand/thanksgiving/icon-brulee.webp",
+      "source_size": [
+        1254,
+        1254
+      ],
+      "source_bytes": 1547902,
+      "export_bytes": 13518,
+      "alpha_extrema": [
+        0,
+        255
+      ],
+      "alpha_bbox": [
+        0,
+        0,
+        252,
+        253
+      ],
+      "export_process": "Pillow Lanczos contain; banner alpha bounds fitted within central 85% canvas; generated alpha preserved; WebP quality 85 method 6."
+    },
+    {
+      "name": "icon-basque",
+      "prompt": "Use case: stylized-concept. Production Bunbunny Bakes Thanksgiving art. Soft matte molded clay toys, premium simple rounded forms, warm dawn light from upper left, restrained warm cream #F6EEDC, dough #E7BF7F, cocoa #745742, pumpkin orange #E8833A, maple red #C8593D and a little gold #F2C14E. Reference images: logo is authoritative mascot identity; hub hero is clay material and mascot reference. Bunny when requested must have cream TOAST-SLICE head with flat bottom, near-vertical sides and bread shoulders, two long cocoa-lined ears, dark dot eyes, tiny omega-shaped mouth, rosy cheeks, cocoa apron. Original designs only. Genuine transparent background and clean antialiased alpha edges suitable on #FFF8EE and #E8833A, no white fringe, no floor, no exterior cast shadow, no background haze. No text, letters, numerals, watermarks, logos printed on objects, clutter, fur, glossy plastic or gore. Square canvas intended for 256x256. One WHOLE round clay Basque cheesecake, rich dark caramelized cocoa-brown top, cream cheesecake sides, simple folded parchment edge wrapping sides. A tiny gold ribbon bow attached to parchment at front signals grand prize. Premium simple chunky forms, elevated three-quarter view, centered fills 84 percent width. No slice removed, no plate, berries, sparkles or bunny.",
+      "target_size": [
+        256,
+        256
+      ],
+      "transparent_background": true,
+      "generated_path": "codex-generated/exec-507e1eb2-cb46-4285-a4b7-b9ad16049646.png",
+      "source": "icon-basque.png",
+      "export": "public/brand/thanksgiving/icon-basque.webp",
+      "source_size": [
+        1254,
+        1254
+      ],
+      "source_bytes": 1514412,
+      "export_bytes": 11208,
+      "alpha_extrema": [
+        0,
+        255
+      ],
+      "alpha_bbox": [
+        0,
+        20,
+        247,
+        254
+      ],
+      "export_process": "Pillow Lanczos contain; banner alpha bounds fitted within central 85% canvas; generated alpha preserved; WebP quality 85 method 6."
+    },
+    {
+      "name": "confetti",
+      "prompt": "Use case: stylized-concept. Production Bunbunny Bakes Thanksgiving art. Soft matte molded clay toys, premium simple rounded forms, warm dawn light from upper left, restrained warm cream #F6EEDC, dough #E7BF7F, cocoa #745742, pumpkin orange #E8833A, maple red #C8593D and a little gold #F2C14E. Reference images: logo is authoritative mascot identity; hub hero is clay material and mascot reference. Bunny when requested must have cream TOAST-SLICE head with flat bottom, near-vertical sides and bread shoulders, two long cocoa-lined ears, dark dot eyes, tiny omega-shaped mouth, rosy cheeks, cocoa apron. Original designs only. Genuine transparent background and clean antialiased alpha edges suitable on #FFF8EE and #E8833A, no white fringe, no floor, no exterior cast shadow, no background haze. No text, letters, numerals, watermarks, logos printed on objects, clutter, fur, glossy plastic or gore. Landscape 3:2 canvas intended for 900x600. Sparse scatter of about eight small sculpted clay maple leaves in pumpkin orange and maple red, three tiny orange clay pumpkins and about ten tiny matte gold dots. Airy balanced arrangement concentrated toward perimeter, broad quiet open transparent center for win-card UI. Each piece clean separate silhouette, varied rotations and sizes, no overlapping pieces, no trails, no floor, no bunny. All pieces fully inside canvas with safe margins.",
+      "target_size": [
+        900,
+        600
+      ],
+      "transparent_background": true,
+      "generated_path": "codex-generated/exec-1a37fef4-9133-4209-b496-efd95e998b3b.png",
+      "source": "confetti.png",
+      "export": "public/brand/thanksgiving/confetti.webp",
+      "source_size": [
+        1536,
+        1024
+      ],
+      "source_bytes": 1482497,
+      "export_bytes": 60052,
+      "alpha_extrema": [
+        0,
+        255
+      ],
+      "alpha_bbox": [
+        10,
+        8,
+        900,
+        600
+      ],
+      "export_process": "Pillow Lanczos contain; banner alpha bounds fitted within central 85% canvas; generated alpha preserved; WebP quality 85 method 6."
+    }
+  ],
+  "contact_sheet": {
+    "path": "contact.png",
+    "size": [
+      1600,
+      1100
+    ],
+    "background": "#FFF8EE",
+    "order": [
+      "banner-bunny",
+      "wheel-hub",
+      "icon-coupon",
+      "icon-redbean",
+      "icon-brulee",
+      "icon-basque",
+      "confetti"
+    ]
+  },
+  "alpha_check": {
+    "path": "alpha-check-orange.png",
+    "size": [
+      1600,
+      1100
+    ],
+    "background": "#E8833A"
+  },
+  "validation": {
+    "dimensions": "All seven exports match requested sizes",
+    "alpha": "All exports retain generated alpha with transparent pixels; no background removal",
+    "visual_review": "Inspected all seven exports composited on #FFF8EE and #E8833A; no visible matte halo; no text",
+    "budget": "All icons below 40000 bytes; key art below 160000 bytes"
+  }
+}

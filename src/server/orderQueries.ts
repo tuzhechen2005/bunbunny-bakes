@@ -205,6 +205,7 @@ export function itemsSummary(items: { nameSnapshot: string; flavorName?: string 
 // Detail
 
 export interface OrderDetailItem {
+  isGift?: boolean;
   stockLotId?: string | null;
   ifNotFormed?: "CONTACT" | "CANCEL" | null;
   flavorId: string | null;
@@ -240,6 +241,7 @@ export interface OrderDetail {
   pickupDateLabel: string;
   items: OrderDetailItem[];
   itemsSummary: string;
+  discountCents: number;
   subtotalCents: number;
   deliveryFeeCents: number;
   totalCents: number;
@@ -287,6 +289,7 @@ export async function getOrderDetail(db: DbClient, id: string): Promise<OrderDet
     pickupDate,
     pickupDateLabel: dayLabel(pickupDate),
     items: order.items.map((i) => ({
+      ...(i.isGift ? {isGift:true} : {}),
       id: i.id,
       productId: i.productId,
       name: i.nameSnapshot,
@@ -302,6 +305,7 @@ export async function getOrderDetail(db: DbClient, id: string): Promise<OrderDet
       lineTotalCents: i.lineTotalCents,
     })),
     itemsSummary: itemsSummary(order.items),
+    discountCents: order.discountCents,
     subtotalCents: order.subtotalCents,
     deliveryFeeCents: order.deliveryFeeCents,
     totalCents: order.totalCents,

@@ -45,6 +45,8 @@ export async function POST(request: Request): Promise<Response> {
     // Whitelist: nothing but these fields is read; createCustomerOrder validates them with Zod.
     const input = {
       items: b.items,
+      couponCode: b.couponCode,
+      giftFlavorId: b.giftFlavorId,
       pickupDate: b.pickupDate,
       fulfillment: b.fulfillment,
       wechatId: b.wechatId,

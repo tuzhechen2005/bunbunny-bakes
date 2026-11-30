@@ -29,7 +29,8 @@ line_total(qty, unit_price, bundle_size, bundle_price)
 ```
 subtotal     = Σ line_total
 delivery_fee = 配送 且 subtotal < 2500 ? 500 : 0
-total        = subtotal + delivery_fee
+discount     = 有效优惠券 ? min(coupon_amount, subtotal) : 0
+total        = subtotal - discount + delivery_fee
 ```
 
 ### 2.3 例子（默认价格）
@@ -358,3 +359,19 @@ Example: 4 preorder + converted lot of 2 + 1 new preorder = total 7, cakes 2, la
 Same-day customer carts must contain only stock, even for leadDays=0. Stored FAILED decisions block preorder purchases (availability FULL), including empty pools whose display status is OPEN. Re-grandfathering skips existing GroupPool rows.
 
 Admin edits inherit omitted stockLotId/ifNotFormed from the same product/flavour line. Explicit null clears a value. Multiple matching old lines require an explicit stockLotId (null for preorder), otherwise VALIDATION. New customer/admin GROUP lines default to CONTACT. Status correction checks stock quantity but ignores the sales window. Weekday violations are reported once per product after checking every flavour.
+
+## 12. 抽奖券与赠品（D196–D198）
+
+`total = postBundleSubtotal − min(couponAmount, postBundleSubtotal) + deliveryFee`。
+门槛只看套餐后付费商品小计，赠品与运费都不计入。免运门槛仍看优惠前小计。
+赠品单独保存 $0 行，容量按整日 after 重算，取消后不占额；生产汇总包含赠品。
+
+| 测试例 | 输入 | 结果 |
+|---|---|---|
+| Q1 | 4 件单价 $8，套餐 $25，满 $30 减 $6，配送 | 差 $5；不折扣；运费 $0，总额 $25 |
+| Q2 | 同购物车，满 $20 减 $6 | 折扣 $6；运费仍 $0，总额 $19 |
+| Q3 | 小计 $2、优惠 $9、运费 $5，无门槛 | 折扣封顶 $2，总额 $5 |
+| Q4 | 红豆包付费 ×4（$8.99）+赠品 ×1，每个 70g，当天上限 280g | 拒绝，券仍 AVAILABLE |
+| Q5 | Q4 当天上限改为 350g | 接受；付费/赠品分两行；小计仍 $8.99 |
+
+Q1–Q3: tests/unit/draw.test.ts；Q4–Q5: tests/db/draw.test.ts。

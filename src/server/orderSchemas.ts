@@ -45,6 +45,8 @@ const note = z
   .transform((s) => (s ? s : null));
 
 const baseShape = {
+  couponCode: z.string().trim().min(8).max(80).nullish(),
+  giftFlavorId: z.uuid().nullish(),
   items: z.array(cartLine).min(1).max(MAX_LINES),
   pickupDate,
   fulfillment: z.enum(["PICKUP", "DELIVERY"]),

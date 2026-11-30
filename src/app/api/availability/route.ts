@@ -1,9 +1,10 @@
+import { quoteDrawCoupon } from '@/server/drawQuote';
 // POST /api/availability (API_SPEC §2). Display only: reads, never locks or writes.
 
 import { currentLinePrice, validateFlavors } from "@/server/flavorPricing";
 import { connection, NextResponse } from "next/server";
 import { z } from "zod";
-import { listAvailability } from "@/domain/availability";
+import { listAvailability, cartProblems } from "@/domain/availability";
 import { priceCart } from "@/domain/pricing";
 import { loadAvailabilityInput } from "@/server/availabilityData";
 import { prisma } from "@/server/db";
@@ -13,6 +14,10 @@ import { mergeLines } from "@/server/orders";
 import { parseJsonBody } from "@/server/session";
 
 const Body = z.object({
+  couponCode:z.string().min(8).max(80).optional(),
+  wechatId:z.string().max(80).optional(),
+  pickupDate:z.string().optional(),
+  giftFlavorId:z.uuid().nullish(),
   items: z
     .array(
       z.object({
@@ -34,8 +39,16 @@ export async function POST(request: Request): Promise<Response> {
     await connection();
     const now = new Date();
     const cart = mergeLines(body.items);
-    const input = await loadAvailabilityInput(prisma, { cart, fulfillment: body.fulfillment, now });
+    const couponPreview = body.couponCode ? await quoteDrawCoupon(prisma,body,now) : null;
+    const input = await loadAvailabilityInput(prisma, { cart: [...cart,...(couponPreview?.gift ?? [])], fulfillment: body.fulfillment, now });
     const result = listAvailability(input);
+    // Gifts affect date capacity, not the paid cart's purchase limit. Never suggest
+    // removing/splitting a server-owned gift through the ordinary cart hints.
+    if (couponPreview) {
+      result.cartProblems = cartProblems(cart, input.products, input.maxQtyPerItem);
+      result.dates = result.dates.filter(d => d.date <= couponPreview.pickupEndDate);
+      if (couponPreview.gift.length) for (const d of result.dates) delete d.hints;
+    }
 
     // Unknown and archived products are not priced; cartProblems already reports them.
     const [settings, products] = await Promise.all([
@@ -68,11 +81,13 @@ export async function POST(request: Request): Promise<Response> {
     );
 
     return NextResponse.json({
+      couponPreview,
       orderingEnabled: result.orderingEnabled,
       pricing: {
         subtotalCents: pricing.subtotalCents,
         deliveryFeeCents: pricing.deliveryFeeCents,
-        totalCents: pricing.totalCents,
+        discountCents: couponPreview?.discountCents ?? 0,
+        totalCents: couponPreview?.totalCents ?? pricing.totalCents,
         freeDeliveryGapCents: pricing.freeDeliveryGapCents,
       },
       cartProblems: result.cartProblems,

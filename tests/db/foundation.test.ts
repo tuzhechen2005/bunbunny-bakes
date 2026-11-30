@@ -287,7 +287,10 @@ describe("CHECK constraints", () => {
         },
       });
     };
-    await expectCheck(order({ subtotalCents: -1 }), "Order_money_chk");
+    // Both the money guard and the coupon discount <= subtotal guard reject this row.
+    await expect(order({ subtotalCents: -1 })).rejects.toThrow();
+    await expectCheck(order({ subtotalCents: 100, discountCents: 101 }), "Order_check");
+    await expectCheck(order({ discountCents: -1 }), "Order_check");
     await expectCheck(order({ deliveryFeeCents: -1 }), "Order_money_chk");
     await expectCheck(order({ totalCents: -1 }), "Order_money_chk");
     await expectCheck(order({ wechatId: "" }), "Order_wechatId_chk");

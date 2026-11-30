@@ -229,6 +229,10 @@ model OpenDateFlavorLimit {
 }
 
 model Order {
+  couponId String? @db.Uuid
+  discountCents Int @default(0)
+  coupon DrawCoupon? @relation(fields: [couponId], references: [id], onDelete: Restrict)
+  drawCode DrawCode?
   id               String       @id @default(uuid()) @db.Uuid
   pickupDate       DateTime     @db.Date
   seq              Int
@@ -264,6 +268,7 @@ model Order {
 }
 
 model OrderItem {
+  isGift Boolean @default(false)
   id               String @id @default(uuid()) @db.Uuid
   orderId          String @db.Uuid
   productId        String @db.Uuid
@@ -577,4 +582,73 @@ model StockLot {
   flavor ProductFlavor? @relation(fields: [flavorId, productId], references: [id, productId], onDelete: Restrict)
   items OrderItem[]
   @@index([date])
+}
+
+
+model DrawCampaign {
+  id Int @id @default(1)
+  enabled Boolean @default(false)
+  startAt DateTime @db.Timestamptz(3)
+  endAt DateTime @db.Timestamptz(3)
+  couponEndAt DateTime @db.Timestamptz(3)
+}
+
+model DrawPrize {
+  id String @id @default(uuid()) @db.Uuid
+  label String
+  kind String
+  thresholdCents Int @default(0)
+  amountCents Int @default(0)
+  productId String? @db.Uuid
+  flavorId String? @db.Uuid
+  qty Int @default(1)
+  weight Int
+  cap Int?
+  awarded Int @default(0)
+  sort Int
+  active Boolean @default(true)
+  coupons DrawCoupon[]
+}
+
+model DrawCode {
+  id String @id @default(uuid()) @db.Uuid
+  code String @unique
+  source String
+  orderId String? @unique @db.Uuid
+  order Order? @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  usedAt DateTime? @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  coupon DrawCoupon?
+}
+
+model DrawCoupon {
+  id String @id @default(uuid()) @db.Uuid
+  code String @unique
+  drawCodeId String @unique @db.Uuid
+  drawCode DrawCode @relation(fields: [drawCodeId], references: [id], onDelete: Restrict)
+  prizeId String @db.Uuid
+  prize DrawPrize @relation(fields: [prizeId], references: [id], onDelete: Restrict)
+  wechatIdNorm String
+  source String
+  label String
+  kind String
+  thresholdCents Int
+  amountCents Int
+  productId String? @db.Uuid
+  flavorId String? @db.Uuid
+  qty Int
+  expiresAt DateTime @db.Timestamptz(3)
+  status String @default("AVAILABLE")
+  voided Boolean @default(false)
+  redeemedOrderId String? @unique @db.Uuid
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  orders Order[]
+  @@index([wechatIdNorm, source])
+}
+
+// A permanent owner-code redemption claim: cancellation allows the same coupon again,
+// but never a second owner-code coupon for this campaign/identity.
+model DrawOwnerClaim {
+  wechatIdNorm String @id
+  couponId String @unique @db.Uuid
 }
