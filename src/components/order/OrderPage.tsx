@@ -16,6 +16,7 @@ import { NotFoundMessage } from "./NotFoundMessage";
 import { OrderLoading } from "./OrderLoading";
 import { OrderLinkCopy } from "./OrderLinkCopy";
 import { OrderStage, savedBagItems } from "./OrderStage";
+import "@/components/customer/thanksgiving/thanksgiving.css";
 import { SaveLinkModal } from "./SaveLinkModal";
 import { WechatBlock } from "./WechatBlock";
 import { fill, type OrderViewData } from "./types";
@@ -273,6 +274,8 @@ export function OrderPage() {
                         <small className={`ml-2 text-xs font-semibold ${item.willBake ? "text-c-ink" : item.poolStatus === "FAILED" ? "text-c-red" : ""}`} data-testid="order-pool">
                           {item.willBake ? copy.customer.group.orderFormed : item.poolStatus === "FAILED" ? copy.customer.group.orderFailed : copy.customer.group.orderOpen}
                         </small>
+                      ) : item.isGift ? (
+                        <small className="ml-2 text-xs font-semibold text-c-red">{copy.customer.thanksgiving.giftLine}</small>
                       ) : item.stock ? (
                         <small className="ml-2 text-xs font-semibold">{copy.customer.group.stockTag}</small>
                       ) : null}
@@ -288,6 +291,12 @@ export function OrderPage() {
                   <span className="font-num font-bold tabular-nums">{formatCents(order.deliveryFeeCents)}</span>
                 </div>
               )}
+              {order.discountCents ? (
+                <div className="flex items-baseline justify-between text-[14.5px] leading-8 text-c-red" data-testid="order-discount">
+                  <span>{copy.customer.thanksgiving.couponLine}</span>
+                  <span className="font-num font-bold tabular-nums">−{formatCents(order.discountCents)}</span>
+                </div>
+              ) : null}
               <div className="flex items-baseline justify-between font-black">
                 <span className="text-[14.5px] leading-8">{t.total}</span>
                 <span data-testid="total" className="font-num text-2xl font-bold tabular-nums">
@@ -321,6 +330,13 @@ export function OrderPage() {
 
             <section data-rest="" style={rest(3)} className="mt-4 rounded-[24px] bg-c-paper p-5">
               <OrderLinkCopy token={token} />
+              {order.drawCode && !order.drawUsed ? (
+                <a href={`/?draw=${encodeURIComponent(order.drawCode)}`} className="tg-order-draw" data-testid="order-draw">
+                  <img src="/brand/thanksgiving/wheel-hub.webp" alt="" width={44} height={44} />
+                  <span>{copy.customer.thanksgiving.orderDraw}</span>
+                  <b>{copy.customer.thanksgiving.orderDrawGo}</b>
+                </a>
+              ) : null}
               {order.ownerWechatId && <WechatBlock ownerWechatId={order.ownerWechatId} prominent={pending} />}
             </section>
 

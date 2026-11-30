@@ -43,10 +43,10 @@ export async function spin(code: string, wechatId: string, fallback: string): Pr
       cache: "no-store",
     });
     const j = (await r.json().catch(() => null)) as
-      | { slot?: number; prize?: { label: string; kind: "COUPON" | "GIFT" }; coupon?: { code: string; expiresAt: string }; message?: string }
+      | { slot?: number; label?: string; kind?: "COUPON" | "GIFT"; coupon?: { code: string; expiresAt: string }; message?: string }
       | null;
-    if (!r.ok || !j || typeof j.slot !== "number" || !j.coupon || !j.prize) return { ok: false, message: j?.message || fallback };
-    const coupon: WonCoupon = { code: j.coupon.code, expiresAt: j.coupon.expiresAt, label: j.prize.label, kind: j.prize.kind, wechatId: wechatId.trim() };
+    if (!r.ok || !j || typeof j.slot !== "number" || j.slot < 0 || !j.coupon || !j.label || !j.kind) return { ok: false, message: j?.message || fallback };
+    const coupon: WonCoupon = { code: j.coupon.code, expiresAt: j.coupon.expiresAt, label: j.label, kind: j.kind, wechatId: wechatId.trim() };
     saveCoupon(coupon);
     return { ok: true, slot: j.slot, coupon };
   } catch {
@@ -78,4 +78,47 @@ export function forgetCoupon(code: string) {
   } catch {
     /* ignore */
   }
+}
+
+/** The server's view of a coupon this phone holds (only returned for the matching WeChat ID). */
+export interface CouponDetail {
+  code: string;
+  label: string;
+  kind: "COUPON" | "GIFT";
+  thresholdCents: number;
+  amountCents: number;
+  productId: string | null;
+  flavorId: string | null;
+  qty: number | null;
+  expiresAt: string;
+  status: "AVAILABLE" | "REDEEMED" | "EXPIRED";
+  wechatId: string;
+}
+
+/** Checks this phone's coupons with the server; keeps the usable ones, drops spent or expired ones from the phone. */
+export async function usableCoupons(): Promise<CouponDetail[]> {
+  const mine = readCoupons();
+  const byWechat = new Map<string, string[]>();
+  for (const c of mine) byWechat.set(c.wechatId, [...(byWechat.get(c.wechatId) ?? []), c.code]);
+  const out: CouponDetail[] = [];
+  for (const [wechatId, codes] of byWechat) {
+    try {
+      const r = await fetch("/api/draw/coupons", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ codes, wechatId }),
+        cache: "no-store",
+      });
+      if (!r.ok) continue;
+      const j = (await r.json()) as { coupons?: Omit<CouponDetail, "wechatId">[] };
+      for (const c of j.coupons ?? []) {
+        if (c.status === "AVAILABLE") out.push({ ...c, wechatId });
+        else forgetCoupon(c.code);
+      }
+    } catch {
+      /* offline: no coupon this time */
+    }
+  }
+  // The biggest saving first; a gift counts as the best.
+  return out.sort((a, b) => (b.kind === "GIFT" ? 1 : 0) - (a.kind === "GIFT" ? 1 : 0) || b.amountCents - a.amountCents);
 }

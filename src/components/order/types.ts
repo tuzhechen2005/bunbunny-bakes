@@ -15,11 +15,17 @@ export type OrderViewData = {
     willBake?: boolean;
     /** D194 现货 line. */
     stock?: boolean;
+    /** D197 赠品 ($0). */
+    isGift?: boolean;
   }[];
   /** 面包币 the order earns once completed (0 when cancelled; E1). */
   coinsOnPickup?: number;
   subtotalCents: number;
   deliveryFeeCents: number;
+  /** D197: 感恩节 coupon discount; an order-earned draw code (D198) and whether it was spun. */
+  discountCents?: number;
+  drawCode?: string | null;
+  drawUsed?: boolean;
   totalCents: number;
   pickupDate: string;
   pickupDateLabel: string;

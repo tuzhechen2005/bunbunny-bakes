@@ -71,6 +71,16 @@ export interface CartProblem {
   error: string;
 }
 
+/** D197: what a 感恩节 coupon would do on this cart and date (server-computed; nothing is redeemed). */
+export interface CouponPreview {
+  discountCents: number;
+  /** > 0: the subtotal is this much short of the coupon's threshold. */
+  missingCents: number;
+  totalCents: number;
+  gift: { productId: string; flavorId?: string | null; qty: number }[];
+  capacityAvailable: boolean;
+  pickupEndDate: string;
+}
 export interface Availability {
   orderingEnabled: boolean;
   pricing: {
@@ -78,12 +88,17 @@ export interface Availability {
     deliveryFeeCents: number;
     totalCents: number;
     freeDeliveryGapCents: number;
+    discountCents?: number;
   };
+  couponPreview?: CouponPreview | null;
   cartProblems: CartProblem[];
   dates: DateOption[];
 }
 
 export interface OrderRequest {
+  /** D197: a 感恩节 coupon (bound to `wechatId`) and, for a flavoured gift, its flavour. */
+  couponCode?: string;
+  giftFlavorId?: string | null;
   /** D192: GROUP lines carry what to do if the pool does not form. */
   items: (CartItem & { ifNotFormed?: "CONTACT" | "CANCEL" })[];
   pickupDate: string;
@@ -158,10 +173,13 @@ export function fetchMenu(): Promise<ApiResult<Menu>> {
 export function fetchAvailability(
   items: readonly CartItem[],
   fulfillment: Fulfillment,
+  /** D197: preview a coupon on the chosen date (it is bound to `wechatId`). */
+  coupon?: { couponCode: string; wechatId: string; pickupDate: string; giftFlavorId?: string | null },
 ): Promise<ApiResult<Availability>> {
   return request<Availability>("/api/availability", {
     method: "POST",
     body: {
+      ...(coupon ?? {}),
       items: items.map(({ productId, qty, flavorId, stockLotId }) => ({ productId, qty, ...(flavorId ? { flavorId } : {}), ...(stockLotId ? { stockLotId } : {}) })),
       fulfillment,
     },

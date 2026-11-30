@@ -29,6 +29,8 @@ import { FieldError } from "./checkout/FieldError";
 import { RollNumber } from "./checkout/RollNumber";
 import { breakdownText, cartLineName, cartLineTotal, fill, formatDollars, weekdayList } from "./format";
 import { PoolBar } from "./rack/GroupProgress";
+import { CouponBlock } from "./thanksgiving/CouponBlock";
+import { forgetCoupon, usableCoupons, type CouponDetail } from "./thanksgiving/drawApi";
 import { ProductPhoto } from "./ProductCard";
 import { SiteFooter } from "./SiteFooter";
 import { useMenu } from "./useMenu";
@@ -310,6 +312,24 @@ export function CheckoutPage() {
   const [wechatId, setWechatId] = useState("");
   const [note, setNote] = useState("");
   const [website, setWebsite] = useState("");
+  /** D197: 感恩节 coupons this phone holds (checked with the server), the one in use, a gift's flavour. */
+  const [coupons, setCoupons] = useState<CouponDetail[]>([]);
+  const [couponCode, setCouponCode] = useState<string | null>(null);
+  const [giftFlavorId, setGiftFlavorId] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    void usableCoupons().then((list) => {
+      if (!live) return;
+      setCoupons(list);
+      setCouponCode((c) => c ?? list[0]?.code ?? null);
+      // The coupon only works with the WeChat ID it was won with: start the form with it.
+      if (list[0]) setWechatId((w) => w || list[0].wechatId);
+    });
+    return () => {
+      live = false;
+    };
+  }, []);
+  const coupon = coupons.find((c) => c.code === couponCode) ?? null;
   const [wechatError, setWechatError] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState<SubmitError | null>(null);
   // Bumped whenever an error is raised, so the error line shakes again even with the same text.
@@ -380,8 +400,20 @@ export function CheckoutPage() {
     const seq = ++availSeq.current;
     const timer = setTimeout(() => {
       setAvail((prev) => ({ status: "loading", data: prev.data }) as AvailState);
-      fetchAvailability(items, fulfillment).then((result) => {
+      const withCoupon =
+        coupon && selectedDate ? { couponCode: coupon.code, wechatId: coupon.wechatId, pickupDate: selectedDate, giftFlavorId } : undefined;
+      // A coupon the server no longer takes must never block checkout: ask again without it.
+      const query = () =>
+        fetchAvailability(items, fulfillment, withCoupon).then((r) =>
+          !r.ok && withCoupon ? fetchAvailability(items, fulfillment).then((plain) => ({ ...plain, couponRejected: true })) : { ...r, couponRejected: false },
+        );
+      query().then((result) => {
         if (seq !== availSeq.current) return; // a newer query is in flight
+        if (result.couponRejected && coupon) {
+          forgetCoupon(coupon.code);
+          setCoupons((all) => all.filter((c) => c.code !== coupon.code));
+          setCouponCode(null);
+        }
         if (!result.ok || !Array.isArray(result.data.dates)) {
           setAvail((prev) => ({ status: "error", data: prev.data }) as AvailState);
           return;
@@ -405,7 +437,7 @@ export function CheckoutPage() {
     return () => clearTimeout(timer);
     // `items` is captured through cartKey.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cartKey, fulfillment, menuReady, availTick]);
+  }, [cartKey, fulfillment, menuReady, availTick, couponCode, giftFlavorId, coupon ? selectedDate : null]);
 
   // Blocks rise in one after another when the form first shows (reduced motion: fade only).
   useEffect(() => {
@@ -507,6 +539,10 @@ export function CheckoutPage() {
   // F2: flavours sold out on the chosen pickup date (advisory; the server rechecks on submit).
   const soldOutFlavors = new Set(data?.dates.find((d) => d.date === selectedDate)?.soldOutFlavorIds ?? []);
   const selectedPools = data?.dates.find((d) => d.date === selectedDate)?.groupPools ?? [];
+  const couponPreview = coupon && selectedDate ? data?.couponPreview : undefined;
+  const couponUsable = !!couponPreview && couponPreview.missingCents === 0 && (coupon?.kind !== "GIFT" || couponPreview.capacityAvailable);
+  const giftProduct = coupon?.kind === "GIFT" && coupon.productId ? byId.get(coupon.productId) : undefined;
+  const needGiftFlavor = !!giftProduct && !coupon?.flavorId && (giftProduct.flavors?.length ?? 0) > 0 && !giftFlavorId;
   const groupLines = lines.filter((l) => l.product.saleMode === "GROUP" && !l.stockLotId);
   const problems = new Map<string, string>();
   for (const p of data?.cartProblems ?? []) if (!problems.has(p.productId)) problems.set(p.productId, p.error);
@@ -568,6 +604,14 @@ export function CheckoutPage() {
       raiseSubmitError({ message: t.pickDate, where: "date" });
       invalid = true;
     }
+    if (coupon && couponUsable && trimmed && trimmed !== coupon.wechatId) {
+      raiseSubmitError({ message: fill(copy.customer.thanksgiving.couponWechat, { wechat: coupon.wechatId }), where: "submit" });
+      invalid = true;
+    }
+    if (coupon && couponUsable && needGiftFlavor) {
+      raiseSubmitError({ message: copy.customer.thanksgiving.giftFlavorNeeded, where: "submit" });
+      invalid = true;
+    }
     if (invalid || !selectedDate) return;
 
     submittingRef.current = true;
@@ -581,6 +625,7 @@ export function CheckoutPage() {
         ...(stockLotId ? { stockLotId } : byId.get(productId)?.saleMode === "GROUP" ? { ifNotFormed } : {}),
       })),
       pickupDate: selectedDate,
+      ...(couponUsable && coupon ? { couponCode: coupon.code, ...(giftFlavorId ? { giftFlavorId } : {}) } : {}),
       fulfillment,
       wechatId: trimmed.slice(0, WECHAT_MAX),
       note: note.slice(0, NOTE_MAX),
@@ -609,6 +654,7 @@ export function CheckoutPage() {
         /* storage unavailable (private mode, quota): the order page falls back */
       }
       rememberOrder(viewToken, orderNo);
+      if (couponUsable && coupon) forgetCoupon(coupon.code);
       if (split) {
         // The second order is a normal order the customer places themselves (C1 split).
         try {
@@ -1106,6 +1152,21 @@ export function CheckoutPage() {
             />
           </div>
 
+          <CouponBlock
+            coupons={coupons}
+            selected={coupon}
+            onSelect={(code) => {
+              setCouponCode(code);
+              setGiftFlavorId(null);
+            }}
+            preview={couponPreview}
+            needDate={!!coupon && !selectedDate}
+            byId={byId}
+            giftFlavorId={giftFlavorId}
+            onGiftFlavor={setGiftFlavorId}
+            wechatMismatch={!!coupon && !!wechatId.trim() && wechatId.trim() !== coupon.wechatId}
+          />
+
           {/* Totals (server-computed, display only) */}
           <section className="mt-[34px] border-t-[1.5px] border-c-ink pt-[18px]" data-rise="" data-testid="totals">
             {data ? (
@@ -1114,6 +1175,12 @@ export function CheckoutPage() {
                   <div className="flex items-baseline justify-between text-[15px] leading-8">
                     <span>{t.deliveryFeeLabel}</span>
                     <RollNumber value={formatCents(data.pricing.deliveryFeeCents)} className="font-num font-semibold" testId="total-fee" />
+                  </div>
+                ) : null}
+                {couponUsable && couponPreview && couponPreview.discountCents > 0 ? (
+                  <div className="flex items-baseline justify-between text-[15px] leading-8 text-c-red" data-testid="total-discount">
+                    <span>{copy.customer.thanksgiving.couponLine}</span>
+                    <span className="font-num font-semibold">−{formatCents(couponPreview.discountCents)}</span>
                   </div>
                 ) : null}
                 <div className="mt-1.5 flex items-baseline justify-between font-display text-lg leading-none">
