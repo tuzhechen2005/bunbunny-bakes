@@ -1,5 +1,4 @@
-import { findOrderCoupon, couponGift, orderCouponPricing, redeemOrderCoupon } from './drawOrder';
-import { issueOrderDrawCode } from './draw';
+import { findOrderCoupon, couponGift, orderCouponPricing, redeemOrderCoupon, validateOrderGift } from './drawOrder';
 import type { DrawCoupon } from '@/generated/prisma/client';
 import { validateStock, validateGroupChoices } from "./groupStock";
 // Order creation transactions (DATA_MODEL.md §4; CAPACITY_RULES.md §6–§8; D37, D38).
@@ -10,7 +9,7 @@ import { validateStock, validateGroupChoices } from "./groupStock";
 
 import { mergeCartLines as mergeLines, productQuantities } from "@/domain/cart";
 import { lockCartProducts, validateFlavors, currentLinePrice } from "./flavorPricing";
-import { suggestNextDate } from "@/domain/availability";
+import { suggestNextDate, cartProblems } from "@/domain/availability";
 import { checkDay } from "@/domain/capacity";
 import { cutoffAt as computeCutoffAt, isBeforeCutoff, leadDaysOf } from "@/domain/cutoff";
 import { compareLocalDate, localDateOf } from "@/domain/dates";
@@ -126,7 +125,7 @@ async function insertOrder(tx: Tx, input: InsertInput) {
     productId: l.productId,
     flavorId: l.flavorId,
     flavorName: currentLinePrice(l, products[l.productId]).flavorName,
-    nameSnapshot: `赠品 · ${products[l.productId].name}`,
+    nameSnapshot: `${copy.customer.thanksgiving.giftLine} · ${products[l.productId].name}`,
     qty: l.qty,
     unitPriceCents: 0,
     bundleSize: 1,
@@ -214,7 +213,6 @@ async function insertOrder(tx: Tx, input: InsertInput) {
   });
 
   if (input.coupon) await redeemOrderCoupon(tx,input.coupon,order.id,now);
-  if (isAdmin) await issueOrderDrawCode(tx,order.id,now);
   return order;
 }
 
@@ -306,6 +304,7 @@ export async function createCustomerOrder(
       validateFlavors(capacityCart, products);
       validateGroupChoices(cart, products);
       if (date === localDateOf(now) && capacityCart.some(l => !l.stockLotId)) throw new AppError('CUTOFF_PASSED');
+      validateOrderGift(gift, cart, products);
       for (const line of capacityCart) if (!line.stockLotId && products[line.productId]?.saleMode === 'GROUP') {
         const failed = await tx.groupPool.findFirst({ where: { date: toDbDate(date), productId: line.productId, flavorId: line.flavorId ?? null, decision: 'FAILED' } });
         if (failed) throw new AppError('FULL');
@@ -402,8 +401,14 @@ export async function createCustomerOrder(
       // A failure here must not turn FULL into a 500: fall back to "no suggestion".
       let suggestion: LocalDate | null = null;
       try {
-        const avail = await loadAvailabilityInput(db, { cart, fulfillment: data.fulfillment, now });
-        suggestion = suggestNextDate(avail, date);
+        const coupon = data.couponCode ? await findOrderCoupon(db, data.couponCode, data.wechatId, date, now) : null;
+        const avail = await loadAvailabilityInput(db, { cart: [...cart, ...couponGift(coupon, data.giftFlavorId)], fulfillment: data.fulfillment, now });
+        if (coupon) avail.days = avail.days.filter(d => d.date <= localDateOf(coupon.expiresAt));
+        // Purchase limits apply to paid food only; gifts still consume day capacity.
+        if (!cartProblems(cart, avail.products, avail.maxQtyPerItem).length) {
+          avail.maxQtyPerItem = Math.max(avail.maxQtyPerItem, avail.cart.reduce((sum, line) => sum + line.qty, 0));
+          suggestion = suggestNextDate(avail, date);
+        }
       } catch (suggestionError) {
         console.error("createCustomerOrder: computing the FULL suggestion failed", suggestionError);
       }
@@ -459,6 +464,7 @@ export async function createAdminOrder(
     }
 
     validateFlavors(capacityCart, products);
+    validateOrderGift(gift, cart, products);
     validateGroupChoices(cart, products);
     const stockCutoff = await validateStock(tx, date, cart, now);
     const day = await loadDayContext(tx, date, settings, products);

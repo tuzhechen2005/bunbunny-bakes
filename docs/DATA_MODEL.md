@@ -401,10 +401,11 @@ Round 1: no schema/migration changes. Product updates lock only today's/future O
 
 Additive migration `20261129120000_thanksgiving_draw`:
 
-- DrawCampaign singleton: enabled, startAt/endAt/couponEndAt timestamptz.
+- DrawCampaign singleton: enabled (seeded false), startAt/endAt/couponEndAt timestamptz.
 - DrawPrize: label/kind, thresholdCents/amountCents, optional productId/flavorId, qty,
   integer weight/cap/awarded/sort, active. Coupon terms are copied at spin time.
 - DrawCode: unique random code, OWNER|ORDER source, unique optional orderId, usedAt, createdAt.
+  Cancellation retires unspun earned codes with usedAt and a draw.code.revoke audit.
 - DrawCoupon: unique redeem code and drawCodeId, prize provenance, normalized identity,
   source, immutable prize terms, expiresAt, AVAILABLE|REDEEMED|EXPIRED, voided,
   unique optional redeemedOrderId. Expiry is evaluated on reads/redemption; no job changes orders.
@@ -415,12 +416,10 @@ Additive migration `20261129120000_thanksgiving_draw`:
   pricing bundles. Gift CHECK requires zero unit and line price. Existing lines remain unchanged.
 
 Lock order: OpenDate(s) → Order (existing mutations) → Product SHARE → owner identity advisory
-lock → conditional coupon update. Spin/config alone use DrawCampaign FOR UPDATE. Status issuance
-reads config without acquiring the spin lock. No draw write acquires OpenDate after a coupon lock.
+lock → conditional coupon update. Spin/config, status issuance and reward revocation use
+DrawCampaign FOR UPDATE to serialize with spins. Revocation runs inside the cancellation transaction. No draw write acquires OpenDate after a coupon lock.
 Order insertion, redemption, gifts, audit and outbox all commit or roll back together.
 
 Real Postgres tests: `tests/db/draw.test.ts`, `tests/db/draw.api.test.ts`,
 `tests/db/migration.draw.test.ts`; pure math and net ledger: `tests/unit/draw.test.ts`. Test DB
-`bunbunny_draw_test` only. Existing globalSetup connects to postgres, so restricted local checks
-use a temporary Vitest config without globalSetup after explicitly deploying migrations to the
-validated test DB; globalSetup.ts itself is unchanged.
+`bunbunny_draw_test` only, selected via TEST_DATABASE_URL. Standard globalSetup.ts is unchanged.

@@ -4,8 +4,8 @@ import { clientIp, jsonError, noStore, requireJsonContentType } from './http';
 import { hashIp } from './tokens';
 import { checkOrigin } from './origin';
 import { AppError } from './errors';
-import { rateLimitDraw } from './draw';
-export function publicDrawPost(fn: (body: unknown, now: Date) => Promise<unknown>) {
+import { rateLimitDraw, type DrawRateBucket } from './draw';
+export function publicDrawPost(fn: (body: unknown, now: Date) => Promise<unknown>, bucket: DrawRateBucket) {
     return async (request: Request) => {
         try {
             const forbidden = checkOrigin(request);
@@ -17,7 +17,7 @@ export function publicDrawPost(fn: (body: unknown, now: Date) => Promise<unknown
             const secret = process.env.IP_HASH_SECRET;
             if (!secret)
                 throw new Error('Missing IP hash configuration');
-            await rateLimitDraw(prisma, hashIp(clientIp(request), secret), now);
+            await rateLimitDraw(prisma, hashIp(clientIp(request), secret), now, bucket);
             let body: unknown;
             try {
                 body = await request.json();
