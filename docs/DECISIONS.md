@@ -424,3 +424,5 @@ benefits survive wall-clock expiry/void flags on edits, but identity, pickup end
 still apply. Non-occupying orders retain coupon/discount/gift snapshots until restore revalidation.
 GROUP gifts must be whole cakes; gift redemption requires paid preorder food, not a stock-only
 cart. Seed Basque resolves exact name 巴斯克蛋糕 only. Metadata edits do not recheck gift capacity.
+
+| D199 | 感恩节抽奖：店主代客下单的订单（后台直接建成“已确认”）不送抽奖码，后台代客下单也不提供用券；顾客要用券就自己在网站下单（补充 D198） | [你] 11/29 |
