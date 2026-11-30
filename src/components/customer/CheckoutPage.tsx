@@ -191,12 +191,12 @@ function DateCard({
   );
 }
 
-function HintButton({ label, onClick }: { label: string; onClick: () => void }) {
+function HintButton({ label, onClick, testId = "hint-apply" }: { label: string; onClick: () => void; testId?: string }) {
   return (
     <button
       type="button"
       className={`min-h-11 shrink-0 rounded-full border-[1.5px] border-c-red px-4 text-sm font-bold text-c-red ${focusRing}`}
-      data-testid="hint-apply"
+      data-testid={testId}
       onClick={onClick}
     >
       {label}
@@ -692,17 +692,18 @@ export function CheckoutPage() {
    * Why a date cannot take this cart, named after the line that blocks it (owner 11/29): a flavour or product
    * that is not picked up that weekday (D115/D193), a flavour already full that day (F2), a 拼单 pool the owner
    * called off (D192), or a line that needs ordering earlier. Undefined when no single line explains it.
+   * `short` goes on the date card; `kind` picks the full sentence and the ways out shown under the dates.
    */
-  const blockerFor = (option: DateOption): { text: string; key: string; name: string } | undefined => {
+  type Blocker = { kind: "WEEKDAY" | "FLAVOR_FULL" | "POOL_FAILED" | "LEAD"; short: string; line: (typeof lines)[number]; days?: number[]; lead?: number };
+  const blockerFor = (option: DateOption): Blocker | undefined => {
     if (option.state === "AVAILABLE" || option.state === "DELIVERY_FULL") return undefined;
     const wd = weekdayOf(option.date);
     const preorder = lines.filter((l) => !l.stockLotId);
-    const named = (l: (typeof lines)[number]) => ({ key: lineKey(l), name: cartLineName(l, l.product) });
     for (const l of preorder) {
       const flavor = l.flavorId ? l.product.flavors?.find((f) => f.id === l.flavorId) : undefined;
       const days = flavor?.pickupWeekdays?.length ? flavor.pickupWeekdays : l.product.pickupWeekdays;
       if (days && days.length > 0 && !days.includes(wd)) {
-        return { ...named(l), text: fill(t.stateWeekday, { name: cartLineName(l, l.product), days: weekdayList(days) }) };
+        return { kind: "WEEKDAY", line: l, days, short: fill(t.stateWeekday, { name: cartLineName(l, l.product), days: weekdayList(days) }) };
       }
     }
     if (option.state === "CUTOFF") {
@@ -710,17 +711,38 @@ export function CheckoutPage() {
       const most = Math.max(...preorder.map((l) => l.product.leadDays));
       const late = preorder.filter((l) => l.product.leadDays === most);
       if (late.length > 0 && late.length < preorder.length && most > 1) {
-        return { ...named(late[0]), text: fill(t.stateLead, { name: late[0].product.name, n: most }) };
+        return { kind: "LEAD", line: late[0], lead: most, short: fill(t.stateLead, { name: late[0].product.name, n: most }) };
       }
       return undefined;
     }
     const soldOut = new Set(option.soldOutFlavorIds ?? []);
     for (const l of preorder) {
-      if (l.flavorId && soldOut.has(l.flavorId)) return { ...named(l), text: fill(t.stateFlavorFull, { name: cartLineName(l, l.product) }) };
+      if (l.flavorId && soldOut.has(l.flavorId)) return { kind: "FLAVOR_FULL", line: l, short: fill(t.stateFlavorFull, { name: cartLineName(l, l.product) }) };
       const pool = option.groupPools?.find((g) => g.productId === l.productId && (g.flavorId ?? null) === (l.flavorId ?? null));
-      if (pool?.status === "FAILED") return { ...named(l), text: fill(t.statePoolFailed, { name: cartLineName(l, l.product) }) };
+      if (pool?.status === "FAILED") return { kind: "POOL_FAILED", line: l, short: fill(t.statePoolFailed, { name: cartLineName(l, l.product) }) };
     }
     return undefined;
+  };
+  /** Flavours of the blocked line's bread that this date can take (its rotation days, not full, pool not called off). */
+  const flavorsFor = (b: Blocker, option: DateOption) => {
+    if (!b.line.flavorId) return [];
+    const wd = weekdayOf(option.date);
+    const soldOut = new Set(option.soldOutFlavorIds ?? []);
+    return (b.line.product.flavors ?? []).filter(
+      (f) =>
+        f.id !== b.line.flavorId &&
+        (!f.pickupWeekdays?.length || f.pickupWeekdays.includes(wd)) &&
+        ((b.line.product.pickupWeekdays?.length ?? 0) === 0 || b.line.product.pickupWeekdays!.includes(wd)) &&
+        !soldOut.has(f.id),
+    );
+  };
+  /** Same bread, other flavour: the pieces move over (merged with that flavour if it is already in the bag). */
+  const switchFlavor = (b: Blocker, flavorId: string) => {
+    const from = lineKey(b.line);
+    const to = lineKey({ productId: b.line.productId, flavorId });
+    const have = cart.getItems().find((i) => lineKey(i) === to)?.qty ?? 0;
+    cart.remove(from);
+    cart.setQty(to, have + b.line.qty, menu.maxQtyPerItem);
   };
   const hintOption = hintDate ? data?.dates.find((d) => d.date === hintDate) : undefined;
   const hintRows =
@@ -728,12 +750,45 @@ export function CheckoutPage() {
       <HintRows option={hintOption} byId={byId} onReduce={applyReduce} onSplit={applySplit} />
     ) : null;
   const hintBlocker = hintOption && !hintRows ? blockerFor(hintOption) : undefined;
-  const blockerRow = hintBlocker ? (
-    <div className="mt-2.5 flex items-center gap-3 text-[13.5px] leading-snug font-semibold text-c-red" role="status" data-testid="blocker-row">
-      <p className="min-w-0 flex-1">{fill(t.blockerLine, { reason: hintBlocker.text, day: safeDayLabel(hintOption!.date) })}</p>
-      <HintButton label={fill(t.blockerRemove, { name: hintBlocker.name })} onClick={() => cart.remove(hintBlocker.key)} />
-    </div>
-  ) : null;
+  let blockerRow: ReactNode = null;
+  if (hintOption && hintBlocker) {
+    const b = hintBlocker;
+    const name = cartLineName(b.line, b.line.product);
+    const day = safeDayLabel(hintOption.date);
+    const why =
+      b.kind === "WEEKDAY"
+        ? fill(b.line.flavorId ? t.whyFlavorDays : t.whyDays, { name, days: weekdayList(b.days ?? []), day })
+        : b.kind === "FLAVOR_FULL"
+          ? fill(t.whyFlavorFull, { name, day })
+          : b.kind === "POOL_FAILED"
+            ? fill(t.whyPoolFailed, { name, day })
+            : fill(t.whyLead, { name, n: b.lead ?? 0, day });
+    const others = flavorsFor(b, hintOption).slice(0, 3);
+    // The nearest date the whole bag can take as it is.
+    const nextOk = data?.dates.find((d) => d.state === "AVAILABLE");
+    blockerRow = (
+      <div className="mt-2.5 rounded-2xl bg-c-wash p-3.5 text-[13.5px] leading-snug" role="status" data-testid="blocker-row">
+        <p className="font-semibold text-c-ink">{why}</p>
+        <p className="mt-1 text-c-grey">{t.blockerAsk}</p>
+        <div className="mt-2.5 flex flex-wrap gap-2">
+          {others.map((f) => (
+            <HintButton key={f.id} label={fill(t.blockerSwitch, { flavor: f.name })} onClick={() => switchFlavor(b, f.id)} testId="blocker-switch" />
+          ))}
+          {nextOk ? (
+            <HintButton
+              label={fill(t.blockerMove, { day: safeDayLabel(nextOk.date) })}
+              onClick={() => {
+                setSelectedDate(nextOk.date);
+                setHintDate(null);
+              }}
+              testId="blocker-move"
+            />
+          ) : null}
+          <HintButton label={fill(t.blockerRemove, { name })} onClick={() => cart.remove(lineKey(b.line))} testId="blocker-remove" />
+        </div>
+      </div>
+    );
+  }
   const delivery = fulfillment === "DELIVERY";
   const dateError = submitError?.where === "date" ? submitError : null;
   const bottomError = submitError?.where === "submit" ? submitError : null;
@@ -872,7 +927,7 @@ export function CheckoutPage() {
                       option={d}
                       selected={selectedDate === d.date || hintDate === d.date}
                       reduced={reduced}
-                      reason={blockerFor(d)?.text}
+                      reason={blockerFor(d)?.short}
                       onSelect={() => {
                         setSubmitError(null);
                         if (d.state === "AVAILABLE") {

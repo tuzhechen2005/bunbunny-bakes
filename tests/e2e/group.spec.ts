@@ -5,6 +5,7 @@ import { expect, test, type Page } from "@playwright/test";
 const CART_KEY = "bb_cart_v1";
 const PLAIN = "f-plain";
 const TEA = "f-tea";
+const MATCHA = "f-matcha";
 
 const BASQUE = {
   id: "p-basque", name: "巴斯克蛋糕", description: "", imageUrl: null, images: [], isNew: false, unitPriceCents: 599, bundleSize: 6,
@@ -13,6 +14,7 @@ const BASQUE = {
   flavors: [
     { id: PLAIN, name: "经典原味", priceCents: 599, bundlePriceCents: 2999, pickupWeekdays: [2] },
     { id: TEA, name: "大红袍红茶", priceCents: 599, bundlePriceCents: 2999, pickupWeekdays: [2] },
+    { id: MATCHA, name: "浓郁抹茶", priceCents: 599, bundlePriceCents: 2999, pickupWeekdays: [4] },
   ],
 };
 const BREAD = {
@@ -142,44 +144,57 @@ test.describe("拼单 (customer)", () => {
     await expect(page.getByTestId("group-choice")).toHaveCount(0);
   });
 
-  test("a blocked date names the line that blocks it, and one tap takes that line out (owner 11/29)", async ({ page }) => {
+  test("a blocked date says why in full and offers 换口味 / 改日期 / 移出纸袋 (owner 11/29)", async ({ page }) => {
     await mock(page);
-    // Registered last, so it wins over the mock's availability.
+    // Registered last, so it wins over the mock's availability: 经典原味 is full on Tue and not made on Thu.
     await page.route("**/api/availability", (r) => {
-      const items = (r.request().postDataJSON() as { items: { productId: string }[] }).items;
-      const hasBasque = items.some((i) => i.productId === BASQUE.id);
+      const items = (r.request().postDataJSON() as { items: { productId: string; flavorId?: string }[] }).items;
+      const plain = items.some((i) => i.flavorId === PLAIN);
+      const ok = (date: string) => ({ date, state: "AVAILABLE", cutoffAt: `${date}T02:00:00Z`, cutoffLabel: "截止", soldOutFlavorIds: [] });
       r.fulfill({
         json: {
           orderingEnabled: true,
           pricing: { subtotalCents: 848, deliveryFeeCents: 0, totalCents: 848, freeDeliveryGapCents: 0 },
           cartProblems: [],
-          dates: [
-            hasBasque
-              ? { date: "2026-11-17", state: "FULL", soldOutFlavorIds: [PLAIN], groupPools: [pool("2026-11-17", PLAIN, 3)] }
-              : { date: "2026-11-17", state: "AVAILABLE", cutoffAt: "2026-11-17T02:00:00Z", cutoffLabel: "截止", soldOutFlavorIds: [] },
-            hasBasque
-              ? { date: "2026-11-19", state: "WEEKDAY", soldOutFlavorIds: [] }
-              : { date: "2026-11-19", state: "AVAILABLE", cutoffAt: "2026-11-19T02:00:00Z", cutoffLabel: "截止", soldOutFlavorIds: [] },
-          ],
+          dates: plain
+            ? [{ date: "2026-11-17", state: "FULL", soldOutFlavorIds: [PLAIN] }, { date: "2026-11-19", state: "WEEKDAY", soldOutFlavorIds: [] }]
+            : [{ date: "2026-11-17", state: "WEEKDAY", soldOutFlavorIds: [] }, ok("2026-11-19")],
         },
       });
     });
     await page.goto("/");
     await page.evaluate(
       ([k, v]) => localStorage.setItem(k, v),
-      [CART_KEY, JSON.stringify([{ productId: BASQUE.id, flavorId: PLAIN, qty: 1 }, { productId: BREAD.id, qty: 1 }])] as const,
+      [CART_KEY, JSON.stringify([{ productId: BASQUE.id, flavorId: PLAIN, qty: 2 }, { productId: BREAD.id, qty: 1 }])] as const,
     );
     await page.goto("/checkout");
     const tue = page.locator('[data-testid="date-card"][data-date="2026-11-17"]');
     const thu = page.locator('[data-testid="date-card"][data-date="2026-11-19"]');
-    // The flavour is on the 周二 rotation: Thursday says so instead of 已满.
     await expect(thu).toContainText("巴斯克蛋糕 · 经典原味仅周二");
     await expect(tue).toContainText("巴斯克蛋糕 · 经典原味已满");
-    await thu.click();
+
+    await tue.click();
     const row = page.getByTestId("blocker-row");
-    await expect(row).toContainText("巴斯克蛋糕 · 经典原味仅周二，11/19 周四 订不了");
-    await row.getByTestId("hint-apply").click();
-    expect(await page.evaluate((k) => JSON.parse(localStorage.getItem(k) ?? "[]"), CART_KEY)).toEqual([{ productId: BREAD.id, qty: 1 }]);
+    await expect(row).toContainText("11/17 周二的巴斯克蛋糕 · 经典原味已经订满了。");
+    // 大红袍 is also a 周二 flavour and not full; 抹茶 is 周四 only, so it is not offered here.
+    await expect(row.getByTestId("blocker-switch")).toHaveText(["换成大红袍红茶"]);
+    await expect(row.getByTestId("blocker-move")).toHaveCount(0);
+    await expect(row.getByTestId("blocker-remove")).toHaveText("移出纸袋：巴斯克蛋糕 · 经典原味");
+
+    await thu.click();
+    await expect(row).toContainText("巴斯克蛋糕 · 经典原味是口味轮换，只在周二做，11/19 周四没有这个口味。");
+    await expect(row.getByTestId("blocker-switch")).toHaveText(["换成浓郁抹茶"]);
+    await row.getByTestId("blocker-switch").click();
+    expect(await page.evaluate((k) => JSON.parse(localStorage.getItem(k) ?? "[]"), CART_KEY)).toEqual([
+      { productId: BREAD.id, qty: 1 },
+      { productId: BASQUE.id, flavorId: MATCHA, qty: 2 },
+    ]);
     await expect(thu).toHaveAttribute("data-state", "AVAILABLE");
+
+    // Back to a blocked Tuesday with 抹茶: taking it out leaves the bread.
+    await tue.click();
+    await expect(row).toContainText("浓郁抹茶是口味轮换，只在周四做");
+    await row.getByTestId("blocker-move").click();
+    await expect(thu).toHaveAttribute("aria-pressed", "true");
   });
 });

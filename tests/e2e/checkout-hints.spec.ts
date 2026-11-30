@@ -73,8 +73,13 @@ test.describe("checkout hints", () => {
     // Owner 11/29: tapping it explains and offers to take the blocking line out; it is never selected.
     await card(page, "2026-11-05").click();
     await expect(card(page, "2026-11-05")).toHaveAttribute("aria-pressed", "true");
-    await expect(page.getByTestId("blocker-row")).toContainText("泡芙仅周三，11/5 周四 订不了");
-    await expect(page.getByTestId("blocker-row").getByTestId("hint-apply")).toHaveText("去掉泡芙");
+    const row = page.getByTestId("blocker-row");
+    await expect(row).toContainText("泡芙只在周三做，11/5 周四取不了。");
+    await expect(row.getByTestId("blocker-remove")).toHaveText("移出纸袋：泡芙");
+    // The nearest date the bag fits: one tap picks it.
+    await row.getByTestId("blocker-move").click();
+    await expect(card(page, "2026-11-04")).toHaveAttribute("aria-pressed", "true");
+    await expect(row).toHaveCount(0);
   });
 
   test("REDUCE: one tap removes the pieces and selects the date", async ({ page }) => {

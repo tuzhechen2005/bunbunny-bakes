@@ -201,8 +201,16 @@ export const copy = {
       stateFlavorFull: "{name}已满",
       statePoolFailed: "{name}未成团",
       stateLead: "{name}需提前 {n} 天",
-      blockerLine: "{reason}，{day} 订不了",
-      blockerRemove: "去掉{name}",
+      /** The full sentence under the dates once a blocked date is tapped, then the ways out. */
+      whyFlavorDays: "{name}是口味轮换，只在{days}做，{day}没有这个口味。",
+      whyDays: "{name}只在{days}做，{day}取不了。",
+      whyFlavorFull: "{day}的{name}已经订满了。",
+      whyPoolFailed: "{day}的{name}拼单没成团，这一天不再接这个口味。",
+      whyLead: "{name}要提前 {n} 天订，{day}已经来不及了。",
+      blockerAsk: "可以这样改：",
+      blockerSwitch: "换成{flavor}",
+      blockerMove: "改到 {day} 取",
+      blockerRemove: "移出纸袋：{name}",
       /** Hint rows under a full / weekday date (owner-approved wording). {day} is e.g. "11/5 周四" */
       hintReduce: "去掉 {remove}，就能订 {day}",
       hintReduceApply: "改好",
