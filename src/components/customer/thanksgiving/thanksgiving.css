@@ -5,51 +5,73 @@
   --tg-cream: #fff8ee;
   --tg-gold: #d9a441;
   --tg-ink: #3b2414;
-  --tg-slice: #f6c98f;
+  --tg-slice: #f8dcb4;
   --tg-line: #ecd9bf;
-  --tg-shade: #7d2c18;
+  --tg-shade: #1c0f07;
   --tg-white: #ffffff;
 }
 
+/* Home entry: sits on the hero's own colour, so it reads as part of the page rather than an ad. */
+.tg-entry {
+  background: var(--field);
+  padding: 12px 16px 0;
+  transition: background-color 0.4s var(--ease);
+}
 .tg-banner {
   position: relative;
   display: flex;
   align-items: center;
-  width: calc(100% - 32px);
-  margin: 12px 16px 0;
-  min-height: 76px;
-  padding: 12px 120px 12px 18px;
-  border-radius: 20px;
-  background: linear-gradient(120deg, var(--tg-orange), var(--tg-maple));
-  color: var(--tg-cream);
+  gap: 12px;
+  width: 100%;
+  min-height: 72px;
+  padding: 8px 16px 8px 8px;
+  border-radius: 16px;
+  /* Paper ticket: two half-moon notches on the sides, the page colour showing through. */
+  background:
+    radial-gradient(circle at 0 50%, var(--field) 9px, transparent 10px),
+    radial-gradient(circle at 100% 50%, var(--field) 9px, transparent 10px),
+    var(--tg-cream) url("/brand/paper.webp") 0 0 / 256px;
+  background-blend-mode: normal, normal, multiply;
+  color: var(--tg-ink);
   text-align: left;
-  overflow: hidden;
-  box-shadow: 0 10px 24px -14px rgba(120, 50, 10, 0.6);
+  box-shadow: 0 10px 22px -16px rgba(60, 30, 10, 0.55);
   transition: transform 0.18s var(--ease);
 }
 .tg-banner:active {
   transform: scale(0.98);
 }
+.tg-banner-art {
+  flex: none;
+  width: 64px;
+  height: 56px;
+  object-fit: contain;
+  object-position: 50% 100%;
+  pointer-events: none;
+}
 .tg-banner-t {
   display: flex;
+  flex: 1;
+  min-width: 0;
   flex-direction: column;
-  gap: 2px;
+  gap: 3px;
 }
 .tg-banner-t b {
-  font: 900 20px/1.15 var(--font-display);
+  font: 900 18px/1.15 var(--font-display);
   letter-spacing: -0.02em;
 }
 .tg-banner-t small {
-  font: 600 13px/1.3 system-ui, -apple-system, "PingFang SC", sans-serif;
-  opacity: 0.9;
+  font: 500 12.5px/1.3 system-ui, -apple-system, "PingFang SC", sans-serif;
+  opacity: 0.7;
 }
-.tg-banner-art {
-  position: absolute;
-  right: 4px;
-  bottom: -6px;
-  width: 118px;
-  height: auto;
-  pointer-events: none;
+/* The shop's crooked rubber stamp, in maple red. */
+.tg-banner-stamp {
+  flex: none;
+  padding: 4px 11px;
+  border: 1.5px solid currentColor;
+  border-radius: 999px;
+  color: var(--tg-maple);
+  font: 900 14px/1.2 var(--font-display);
+  transform: rotate(-8deg);
 }
 
 .tg-sheet {
@@ -96,10 +118,10 @@
   width: 100%;
   height: 100%;
   display: block;
-  filter: drop-shadow(0 14px 18px rgba(120, 50, 10, 0.25));
+  filter: drop-shadow(0 12px 16px rgba(80, 40, 10, 0.18));
 }
 .tg-rim {
-  fill: var(--tg-maple);
+  fill: var(--tg-ink);
 }
 .tg-slice-a {
   fill: var(--tg-cream);
@@ -107,11 +129,17 @@
 .tg-slice-b {
   fill: var(--tg-slice);
 }
+.tg-slice-a,
+.tg-slice-b,
+.tg-slice-grand {
+  stroke: var(--tg-white);
+  stroke-width: 1.5;
+}
 .tg-slice-grand {
   fill: var(--tg-gold);
 }
 .tg-slice-t {
-  font: 800 11px/1 var(--font-display), "PingFang SC", sans-serif;
+  font: 700 11px/1 system-ui, -apple-system, "PingFang SC", sans-serif;
   fill: var(--tg-ink);
 }
 .tg-hub {
@@ -173,7 +201,7 @@
 .tg-cta {
   height: 54px;
   border-radius: 27px;
-  background: var(--tg-maple);
+  background: var(--tg-ink);
   color: var(--tg-cream);
   font: 900 17px/1 var(--font-display);
   box-shadow: 0 4px 0 var(--tg-shade);
@@ -192,52 +220,61 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 6px;
-  padding: 18px 16px;
-  border-radius: 22px;
-  background: var(--tg-white);
+  gap: 8px;
+  padding: 26px 18px 18px;
+  border-radius: 20px;
+  background: var(--tg-white) url("/brand/paper.webp") 0 0 / 256px;
+  background-blend-mode: multiply;
   text-align: center;
-  animation: tg-pop 0.42s cubic-bezier(0.3, 1.5, 0.5, 1) both;
+  animation: tg-pop 0.35s ease-out both;
 }
-.tg-confetti {
+.tg-won-stamp {
   position: absolute;
-  inset: -40px -20px auto;
-  width: calc(100% + 40px);
-  height: auto;
-  pointer-events: none;
-}
-.tg-won-k {
-  margin: 0;
-  font: 700 13px/1 system-ui, -apple-system, "PingFang SC", sans-serif;
-  opacity: 0.7;
+  top: -14px;
+  left: 14px;
+  padding: 4px 14px;
+  border: 2px solid currentColor;
+  border-radius: 999px;
+  background: var(--tg-cream);
+  color: var(--tg-maple);
+  font: 900 17px/1.2 var(--font-display);
+  transform: rotate(-9deg);
+  animation: tg-thump 0.4s cubic-bezier(0.3, 1.5, 0.5, 1) 0.15s both;
 }
 .tg-won-p {
   margin: 0;
-  font: 900 26px/1.15 var(--font-display);
-  color: var(--tg-maple);
+  font: 900 28px/1.15 var(--font-display);
+  letter-spacing: -0.02em;
+  color: var(--tg-ink);
 }
 .tg-won-code {
-  margin: 4px 0 0;
-  padding: 6px 14px;
-  border: 1.5px dashed var(--tg-orange);
+  margin: 0;
+  max-width: 100%;
+  padding: 6px 12px;
+  border: 1.5px dashed var(--tg-line);
   border-radius: 10px;
-  font: 800 18px/1.2 var(--font-num), ui-monospace, monospace;
-  letter-spacing: 0.06em;
+  font: 600 14px/1.4 var(--font-num), ui-monospace, monospace;
+  letter-spacing: 0.04em;
+  overflow-wrap: anywhere;
   user-select: all;
 }
 .tg-won-note {
-  margin: 0 0 8px;
+  margin: 0 0 6px;
   font: 500 12.5px/1.45 system-ui, -apple-system, "PingFang SC", sans-serif;
-  opacity: 0.75;
+  opacity: 0.7;
 }
 .tg-won .tg-cta {
   width: 100%;
 }
 @keyframes tg-pop {
-  0% { opacity: 0; transform: scale(0.85); }
+  0% { opacity: 0; transform: translateY(8px); }
   100% { opacity: 1; transform: none; }
 }
-
+@keyframes tg-thump {
+  0% { opacity: 0; transform: rotate(-16deg) scale(1.8); }
+  60% { opacity: 1; transform: rotate(-8deg) scale(0.94); }
+  100% { opacity: 1; transform: rotate(-9deg) scale(1); }
+}
 .tg-mine h3 {
   margin: 0 0 8px;
   font: 800 15px/1 var(--font-display);
@@ -273,7 +310,8 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .tg-won { animation: none; }
+  .tg-won,
+  .tg-won-stamp { animation: none; }
   .tg-banner { transition: none; }
 }
 

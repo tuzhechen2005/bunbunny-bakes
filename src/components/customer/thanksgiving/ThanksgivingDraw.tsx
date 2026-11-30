@@ -105,13 +105,19 @@ export function ThanksgivingDraw() {
 
   return (
     <>
-      <button type="button" className="tg-banner" onClick={() => setOpen(true)} data-testid="tg-banner">
-        <span className="tg-banner-t">
-          <b>{t.bannerTitle}</b>
-          <small>{coupons.length > 0 ? `${t.bannerMine} · ${coupons.length}` : config.endAt ? `${t.bannerSub} · ${shortDate(config.endAt)} ${t.ends}` : t.bannerSub}</small>
-        </span>
-        <img src="/brand/thanksgiving/banner-bunny.webp" alt="" className="tg-banner-art" />
-      </button>
+      {/* A paper ticket on the page's own colour, stamped like the rest of the shop. */}
+      <div className="tg-entry">
+        <button type="button" className="tg-banner" onClick={() => setOpen(true)} data-testid="tg-banner">
+          <img src="/brand/thanksgiving/banner-bunny.webp" alt="" className="tg-banner-art" />
+          <span className="tg-banner-t">
+            <b>{t.bannerTitle}</b>
+            <small>{coupons.length > 0 ? `${t.bannerMine} · ${coupons.length}` : config.endAt ? `${t.bannerSub} · ${shortDate(config.endAt)} ${t.ends}` : t.bannerSub}</small>
+          </span>
+          <span className="tg-banner-stamp" aria-hidden="true">
+            {coupons.length > 0 ? t.stampMine : t.stampGo}
+          </span>
+        </button>
+      </div>
 
       {open ? (
         <dialog
@@ -132,8 +138,9 @@ export function ThanksgivingDraw() {
 
           {won ? (
             <div className="tg-won" role="status" data-testid="tg-won">
-              <img src="/brand/thanksgiving/confetti.webp" alt="" className="tg-confetti" />
-              <p className="tg-won-k">{t.wonTitle}</p>
+              <span className="tg-won-stamp" aria-hidden="true">
+                {t.wonStamp}
+              </span>
               <p className="tg-won-p">{won.label}</p>
               <p className="tg-won-code" data-testid="tg-coupon-code">
                 {won.code}
