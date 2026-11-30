@@ -409,7 +409,9 @@ export function CheckoutPage() {
         );
       query().then((result) => {
         if (seq !== availSeq.current) return; // a newer query is in flight
-        if (result.couponRejected && coupon) {
+        // A coupon the server says no to (used, expired, not this WeChat ID) leaves this phone.
+        const refused = result.ok && result.data.couponPreview && (result.data.couponPreview as { valid?: boolean }).valid === false;
+        if ((result.couponRejected || refused) && coupon) {
           forgetCoupon(coupon.code);
           setCoupons((all) => all.filter((c) => c.code !== coupon.code));
           setCouponCode(null);

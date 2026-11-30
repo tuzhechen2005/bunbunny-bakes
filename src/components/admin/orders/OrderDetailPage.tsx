@@ -235,6 +235,12 @@ export function OrderDetailPage({ id }: Readonly<{ id: string }>) {
               <dt>{t.deliveryFee}</dt>
               <dd>{money(order.deliveryFeeCents)}</dd>
             </div>
+            {(order as { discountCents?: number }).discountCents ? (
+              <div className="flex justify-between text-danger" data-testid="admin-discount">
+                <dt>{copy.customer.thanksgiving.couponLine}</dt>
+                <dd>−{money((order as { discountCents?: number }).discountCents!)}</dd>
+              </div>
+            ) : null}
             <div className="flex justify-between text-base font-semibold">
               <dt>{t.total}</dt>
               <dd>{money(order.totalCents)}</dd>

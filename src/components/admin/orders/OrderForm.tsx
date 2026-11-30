@@ -109,7 +109,8 @@ export function OrderForm({ data, order }: OrderFormProps) {
   ]), [data.products, order]);
   const initial: FormValues = useMemo(
     () => ({
-      items: order ? order.items.map((i) => lineFromOrder(i, flavoredIds)) : [],
+      // D197: a 感恩节 gift line is the server's; it is never sent back as a paid line.
+      items: order ? order.items.filter((i) => !(i as { isGift?: boolean }).isGift).map((i) => lineFromOrder(i, flavoredIds)) : [],
       pickupDate: order ? order.pickupDate : "",
       fulfillment: order ? order.fulfillment : "PICKUP",
       wechatId: order ? order.wechatId : "",
@@ -143,7 +144,7 @@ export function OrderForm({ data, order }: OrderFormProps) {
       map[p.id] = p;
       for (const f of (p as FormProduct).flavors ?? []) map[formLineKey({ productId: p.id, flavorId: f.id })] = { unitPriceCents: f.priceCents, bundleSize: p.bundleSize, bundlePriceCents: f.bundlePriceCents ?? null };
     }
-    for (const i of order?.items ?? []) map[formLineKey(lineFromOrder(i, flavoredIds))] = i;
+    for (const i of order?.items ?? []) if (!(i as { isGift?: boolean }).isGift) map[formLineKey(lineFromOrder(i, flavoredIds))] = i;
     return map;
   }, [products, order, flavoredIds]);
   /** One row per product, or per flavour (active ones plus any already on this order). */
