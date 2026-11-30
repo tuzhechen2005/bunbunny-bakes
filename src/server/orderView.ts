@@ -17,10 +17,13 @@ import { isWellFormedViewToken } from "./http";
 export type StatusKind = "PENDING" | "CONFIRMED" | "BAKING" | "READY" | "COMPLETED" | "CANCELLED";
 
 export interface CustomerOrderView {
+  drawCode: string | null;
+  drawUsed: boolean;
   orderNo: string;
   /** `imageUrl`: the public product photo (null: none, or the product is gone). */
-  items: { poolStatus?: string | null; ifNotFormed?: "CONTACT" | "CANCEL" | null; stock?: true; willBake?: boolean; flavorName: string | null; name: string; qty: number; lineTotalCents: number; imageUrl: string | null }[];
+  items: { isGift?: boolean; poolStatus?: string | null; ifNotFormed?: "CONTACT" | "CANCEL" | null; stock?: true; willBake?: boolean; flavorName: string | null; name: string; qty: number; lineTotalCents: number; imageUrl: string | null }[];
   coinsOnPickup: number;
+  discountCents: number;
   subtotalCents: number;
   deliveryFeeCents: number;
   totalCents: number;
@@ -67,11 +70,12 @@ export async function getCustomerOrderView(
   const order = await db.order.findUnique({
     where: { viewToken: token },
     select: {
-      id: true, createdAt: true,
+      id: true, createdAt: true, drawCode: {select:{code:true,usedAt:true}},
       orderNo: true,
       status: true,
       fulfillment: true,
       pickupDate: true,
+      discountCents: true,
       subtotalCents: true,
       deliveryFeeCents: true,
       totalCents: true,
@@ -79,7 +83,7 @@ export async function getCustomerOrderView(
       cutoffAt: true,
       items: {
         orderBy: { id: "asc" },
-        select: { flavorId: true, ifNotFormed: true, stockLotId: true, productId: true, nameSnapshot: true, flavorName: true, qty: true, lineTotalCents: true },
+        select: { isGift: true, flavorId: true, ifNotFormed: true, stockLotId: true, productId: true, nameSnapshot: true, flavorName: true, qty: true, lineTotalCents: true },
       },
     },
   });
@@ -117,10 +121,13 @@ export async function getCustomerOrderView(
     progress.set(`${i.productId}:${i.flavorId ?? ""}`, { poolStatus: pool.status, willBake });
   }
   return {
+    drawCode: order.drawCode?.code ?? null,
+    drawUsed: !!order.drawCode?.usedAt,
     orderNo: order.orderNo,
     items: sortedItems.map((i) => ({
       ...(!i.stockLotId && progress.has(`${i.productId}:${i.flavorId ?? ""}`) ? {...progress.get(`${i.productId}:${i.flavorId ?? ""}`),ifNotFormed:i.ifNotFormed} : {}),
       ...(i.stockLotId ? {stock:true as const} : {}),
+      ...(i.isGift ? {isGift:true} : {}),
       name: i.nameSnapshot,
       flavorName: i.flavorName,
       qty: i.qty,
@@ -128,6 +135,7 @@ export async function getCustomerOrderView(
       imageUrl: imageOf.get(i.productId) ?? null,
     })),
     coinsOnPickup: order.status === "CANCELLED" || order.status === "REJECTED" ? 0 : orderCoins(order.subtotalCents),
+    discountCents: order.discountCents,
     subtotalCents: order.subtotalCents,
     deliveryFeeCents: order.deliveryFeeCents,
     totalCents: order.totalCents,

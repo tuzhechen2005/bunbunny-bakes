@@ -1,0 +1,98 @@
+// Removable order/pricing integration. Call under OpenDate -> Order/Product locks.
+import type { DbClient, Tx } from './db';
+import type { DrawCoupon } from '@/generated/prisma/client';
+import type { CartLine, LocalDate } from '@/domain/types';
+import { localDateOf } from '@/domain/dates';
+import { couponMath } from '@/domain/draw';
+import { drawIdentity, drawCodeValue, drawUnavailable } from './draw';
+import { writeAudit } from './audit';
+import { AppError } from './errors';
+export async function findOrderCoupon(db: DbClient | Tx, code: string, wechatId: string, date: LocalDate, now: Date, orderId?: string) {
+    const c = await db.drawCoupon.findUnique({ where: { code: drawCodeValue(code) } });
+    if (!c || c.voided || c.wechatIdNorm !== drawIdentity(wechatId) || now > c.expiresAt || date > localDateOf(c.expiresAt) || !(c.status === 'AVAILABLE' || (c.status === 'REDEEMED' && c.redeemedOrderId === orderId)))
+        throw drawUnavailable();
+    if (c.source === 'OWNER') {
+        const claim = await db.drawOwnerClaim.findUnique({ where: { wechatIdNorm: c.wechatIdNorm } });
+        if (claim && claim.couponId !== c.id)
+            throw drawUnavailable();
+    }
+    return c;
+}
+export function couponGift(c: DrawCoupon | null, flavorId?: string | null): CartLine[] {
+    if (!c || c.kind !== 'GIFT')
+        return [];
+    if (!c.productId || (c.flavorId && flavorId && c.flavorId !== flavorId))
+        throw drawUnavailable();
+    return [{ productId: c.productId, flavorId: c.flavorId ?? flavorId, qty: c.qty }];
+}
+export function orderCouponPricing(c: DrawCoupon | null, subtotal: number, fee: number) {
+    const result = couponMath(subtotal, fee, c?.thresholdCents ?? 0, c?.kind === 'COUPON' ? c.amountCents : 0);
+    if (result.missingCents)
+        throw drawUnavailable();
+    return result;
+}
+export async function redeemOrderCoupon(tx: Tx, c: DrawCoupon, orderId: string, now: Date) {
+    const key = `draw-owner:${c.wechatIdNorm}`;
+    await tx.$executeRaw `SELECT pg_advisory_xact_lock(hashtextextended(${key},0))`;
+    if (c.source === 'OWNER') {
+        const claim = await tx.drawOwnerClaim.findUnique({ where: { wechatIdNorm: c.wechatIdNorm } });
+        if (claim && claim.couponId !== c.id)
+            throw drawUnavailable();
+        if (!claim)
+            await tx.drawOwnerClaim.create({ data: { wechatIdNorm: c.wechatIdNorm, couponId: c.id } });
+    }
+    const changed = await tx.drawCoupon.updateMany({ where: { id: c.id, status: 'AVAILABLE', voided: false, expiresAt: { gte: now } }, data: { status: 'REDEEMED', redeemedOrderId: orderId } });
+    if (changed.count !== 1)
+        throw drawUnavailable();
+}
+export async function returnOrderCoupon(tx: Tx, order: {
+    id: string;
+    couponId: string | null;
+}, now: Date) {
+    if (!order.couponId)
+        return;
+    const c = await tx.drawCoupon.findUnique({ where: { id: order.couponId } });
+    if (!c)
+        return;
+    await tx.drawCoupon.updateMany({ where: { id: c.id, status: 'REDEEMED', redeemedOrderId: order.id }, data: { status: c.voided || now > c.expiresAt ? 'EXPIRED' : 'AVAILABLE', redeemedOrderId: null } });
+}
+export async function removeOrderCoupon(tx: Tx, order: {
+    id: string;
+    couponId: string | null;
+    subtotalCents: number;
+    deliveryFeeCents: number;
+}, now: Date) {
+    await returnOrderCoupon(tx, order, now);
+    await tx.orderItem.deleteMany({ where: { orderId: order.id, isGift: true } });
+    await tx.order.update({ where: { id: order.id }, data: { couponId: null, discountCents: 0, totalCents: order.subtotalCents + order.deliveryFeeCents } });
+    await writeAudit(tx, { actor: 'ADMIN', action: 'order.coupon.remove', entityType: 'Order', entityId: order.id, before: { couponId: order.couponId }, at: now });
+}
+export async function restoreOrderCoupon(tx: Tx, order: {
+    id: string;
+    couponId: string | null;
+    wechatId: string;
+    pickupDate: Date;
+    subtotalCents: number;
+    deliveryFeeCents: number;
+}, now: Date) {
+    if (!order.couponId)
+        return;
+    const stored = await tx.drawCoupon.findUnique({ where: { id: order.couponId } });
+    let valid: DrawCoupon | null = null;
+    try {
+        if (stored) {
+            valid = await findOrderCoupon(tx, stored.code, order.wechatId, order.pickupDate.toISOString().slice(0, 10), now);
+            orderCouponPricing(valid, order.subtotalCents, order.deliveryFeeCents);
+        }
+    }
+    catch (e) {
+        valid = null;
+        if (!(e instanceof AppError))
+            throw e;
+    }
+    if (!valid) {
+        await removeOrderCoupon(tx, order, now);
+        return;
+    }
+    await redeemOrderCoupon(tx, valid, order.id, now);
+}

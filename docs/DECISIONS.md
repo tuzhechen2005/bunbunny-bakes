@@ -369,3 +369,47 @@ NORMAL 保留原算法。日期/商品/口味分池，进度从有效订单实�
 ### D195 — Group/stock review round 1 (owner 11/09)
 
 Production progress includes converted-lot reservations consistently with capacity checks. Conversion confirms/audits; sold converted stock prevents fail/reopen. Empty pools display OPEN while retaining decisions; FAILED decisions still reject purchases. Same-day customer orders are stock-only, including leadDays=0. Omitted GROUP choices default to CONTACT; admin edits inherit omitted line fields. NORMAL menu hides production fields. Customer order views expose stock:true and FIFO willBake (createdAt, UUID tie-breaker; whole-line allocation), per CAPACITY_RULES/API_SPEC.
+
+### D196 — Thanksgiving draw (owner 11/29)
+
+Server-selected, every valid spin wins. Campaign enabled/start/end are configurable; release
+migration starts it immediately, ending 2026-12-06 23:59:59.999 America/Chicago. Eight seeded
+slots: coupons 15/2 w23, 20/3 w22, 25/4 w18, 30/6 w14, 40/10 w8 cap40; red-bean bun ×1
+w8 cap40; brulee ×1 w6 cap25; whole Basque ×6 w1 cap2, subtotal threshold $20. Gift products
+resolve by name; missing products leave those prizes inactive. Active wheel slots are ordered
+by sort then id; caps do not remove their visible slots. Crypto random selection renormalizes
+weights after excluding capped/inactive prizes. Campaign row lock serializes spin/config writes;
+award count, code use and coupon snapshot commit together. No losing outcome is issued when
+inventory is exhausted: request fails without consuming its code.
+
+### D197 — Coupons in pricing (owner 11/29)
+
+One coupon/order, server validation under existing OpenDate lock. Threshold uses paid-food
+subtotal **after bundles**, excluding delivery and $0 gifts. Discount is min(amount, subtotal).
+Delivery threshold uses subtotal **before discount**. Gift is a distinct isGift line with zero
+price, marked 赠品; it participates in whole-day after capacity, flavour limits, lead time and
+weekday validation. Whole Basque requires subtotal ≥ $20, with flavour selected at checkout
+when not fixed by the prize. Net total = subtotal − discount + delivery fee; ledger paid revenue
+uses net total, with separate discountCents (优惠); production includes gifts.
+
+Coupons snapshot prize terms and couponEndAt at issuance (default 2026-12-13 23:59:59.999
+Chicago); later config edits affect newly issued coupons. Pickup date cannot exceed expiry's
+Chicago date. Cancellation/rejection returns an unexpired, non-voided coupon. Order keeps its
+historical coupon/price snapshot while cancelled; restore can reclaim only AVAILABLE coupons,
+otherwise removes its discount/gift with AuditLog. Admin edit revalidates and removes invalid
+benefits explicitly in the same audited edit. Manual void accepts only unredeemed coupons;
+redeemed order prices are never silently rewritten.
+
+### D198 — Codes and identity (owner 11/29)
+
+No accounts. Owner batches and first CONFIRMED-or-later transition during enabled campaign
+issue random draw codes; order-created CONFIRMED orders also qualify. Unique orderId guarantees
+one issuance/order. Tokens have 16 random hex characters (64 bits), stored plaintext; batch
+API returns tokens once, list API omits tokens. Order-earned token is exposed only through
+existing secret order viewToken. Spin binds coupon to trimmed/lowercase WeChat ID. Coupon
+lookup uses POST body {codes,wechatId}, never WeChat in URL, never lookup by identity alone.
+IP hash limits spin/lookup/quote attempts, including rejected attempts. Invalid/used/unknown
+codes share VALIDATION. One owner-source coupon identity claim persists for the campaign:
+cancelling permits reuse of that same coupon, never a different owner-source coupon. Order-source
+coupons have no identity redemption limit. Conditional redemption plus identity advisory lock
+prevents cross-day double redemption. All admin writes audit; random tokens are omitted from audits.

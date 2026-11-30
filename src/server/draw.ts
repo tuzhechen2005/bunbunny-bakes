@@ -1,0 +1,74 @@
+import { randomInt, randomBytes } from 'node:crypto';
+import { z } from 'zod';
+import { eligiblePrizes, pickPrize } from '@/domain/draw';
+import type { DbClient, Tx } from './db';
+import { AppError } from './errors';
+import { writeAudit } from './audit';
+import { WECHAT_MAX } from './orderSchemas';
+export const drawWechatSchema = z.string().trim().refine(s => [...s].length >= 1 && [...s].length <= WECHAT_MAX);
+export const drawIdentity = (s: string) => s.trim().toLowerCase();
+export const drawCodeValue = (s: string) => s.trim().toUpperCase();
+export const drawInput = z.object({ code: z.string().trim().min(8).max(80), wechatId: drawWechatSchema });
+export const couponLookupInput = z.object({ codes: z.array(z.string().min(8).max(80)).min(1).max(20), wechatId: drawWechatSchema });
+export const newDrawToken = (prefix: string) => `${prefix}-${randomBytes(8).toString('hex').toUpperCase().match(/.{4}/g)!.join('-')}`;
+export const drawUnavailable = () => new AppError('VALIDATION');
+export async function lockDraw(tx: Tx) {
+    await tx.$queryRaw `SELECT id FROM "DrawCampaign" WHERE id=1 FOR UPDATE`;
+}
+export async function publicDraw(db: DbClient, now: Date) {
+    const c = await db.drawCampaign.findUnique({ where: { id: 1 } });
+    const prizes = await db.drawPrize.findMany({ where: { active: true }, orderBy: [{ sort: 'asc' }, { id: 'asc' }] });
+    return { active: !!c && c.enabled && now >= c.startAt && now <= c.endAt, endAt: c?.endAt ?? null, prizes: prizes.map((p, slot) => ({ slot, label: p.label, kind: p.kind })) };
+}
+// Committed separately so unknown/used code attempts also consume the IP-hash bucket.
+export async function rateLimitDraw(db: DbClient, ipHash: string, now: Date) {
+    await db.$transaction(async (tx) => {
+        const key = `draw:${ipHash}`;
+        await tx.$executeRaw `SELECT pg_advisory_xact_lock(hashtextextended(${key},0))`;
+        if (await tx.rateLimitHit.count({ where: { key, at: { gt: new Date(+now - 600000) } } }) >= 30)
+            throw new AppError('RATE_LIMITED');
+        await tx.rateLimitHit.create({ data: { key, at: now } });
+    });
+}
+export async function spinDraw(db: DbClient, raw: unknown, now: Date) {
+    const parsed = drawInput.safeParse(raw);
+    if (!parsed.success)
+        throw drawUnavailable();
+    const input = parsed.data;
+    return db.$transaction(async (tx) => {
+        await lockDraw(tx);
+        const c = await tx.drawCampaign.findUnique({ where: { id: 1 } });
+        if (!c || !c.enabled || now < c.startAt || now > c.endAt)
+            throw drawUnavailable();
+        const code = await tx.drawCode.findUnique({ where: { code: drawCodeValue(input.code) } });
+        if (!code || code.usedAt)
+            throw drawUnavailable();
+        const wheel = await tx.drawPrize.findMany({ where: { active: true }, orderBy: [{ sort: 'asc' }, { id: 'asc' }] });
+        const prizes = eligiblePrizes(wheel);
+        if (!prizes.length)
+            throw drawUnavailable();
+        const prize = pickPrize(prizes, randomInt(prizes.reduce((n, p) => n + p.weight, 0)));
+        const won = await tx.drawPrize.updateMany({ where: { id: prize.id, awarded: prize.awarded }, data: { awarded: { increment: 1 } } });
+        const used = await tx.drawCode.updateMany({ where: { id: code.id, usedAt: null }, data: { usedAt: now } });
+        if (won.count !== 1 || used.count !== 1)
+            throw drawUnavailable();
+        const coupon = await tx.drawCoupon.create({ data: { code: newDrawToken('TG'), drawCodeId: code.id, prizeId: prize.id, wechatIdNorm: drawIdentity(input.wechatId), source: code.source, label: prize.label, kind: prize.kind, thresholdCents: prize.thresholdCents, amountCents: prize.amountCents, productId: prize.productId, flavorId: prize.flavorId, qty: prize.qty, expiresAt: c.couponEndAt, createdAt: now } });
+        return { slot: wheel.findIndex(p => p.id === prize.id), label: prize.label, kind: prize.kind, coupon: { code: coupon.code, expiresAt: coupon.expiresAt } };
+    }, { timeout: 20000, maxWait: 20000 });
+}
+export async function lookupCoupons(db: DbClient, raw: unknown, now: Date) {
+    const p = couponLookupInput.safeParse(raw);
+    if (!p.success)
+        throw drawUnavailable();
+    const rows = await db.drawCoupon.findMany({ where: { code: { in: p.data.codes.map(drawCodeValue) }, wechatIdNorm: drawIdentity(p.data.wechatId) } });
+    return rows.map(c => ({ code: c.code, label: c.label, kind: c.kind, thresholdCents: c.thresholdCents, amountCents: c.amountCents, productId: c.productId, flavorId: c.flavorId, qty: c.qty, expiresAt: c.expiresAt, status: c.voided || (c.status === 'AVAILABLE' && now > c.expiresAt) ? 'EXPIRED' : c.status }));
+}
+export async function issueOrderDrawCode(tx: Tx, orderId: string, now: Date) {
+    const c = await tx.drawCampaign.findUnique({ where: { id: 1 } });
+    if (!c || !c.enabled || now < c.startAt || now > c.endAt)
+        return;
+    if (await tx.drawCode.findUnique({ where: { orderId } }))
+        return;
+    await tx.drawCode.create({ data: { code: newDrawToken('DRAW'), source: 'ORDER', orderId, createdAt: now } });
+    await writeAudit(tx, { actor: 'ADMIN', action: 'draw.code.issue', entityType: 'Order', entityId: orderId, at: now });
+}

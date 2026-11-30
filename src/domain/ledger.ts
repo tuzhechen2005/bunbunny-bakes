@@ -35,6 +35,7 @@ export interface LedgerOrder {
   status: OrderStatus;
   paid: boolean;
   paidMethod: LedgerMethod | null;
+  discountCents?: number;
   totalCents: number;
   deliveryFeeCents: number;
   items: LedgerOrderItem[];
@@ -67,6 +68,7 @@ export interface ProductTotal {
 }
 
 export interface LedgerTotals {
+  discountCents: number;
   revenueCents: number;
   qty: number;
   deliveryFeeCents: number;
@@ -78,6 +80,7 @@ export interface DayOrderRow {
   orderNo: string;
   wechatId: string;
   items: LedgerOrderItem[];
+  discountCents?: number;
   totalCents: number;
   deliveryFeeCents: number;
   paid: boolean;
@@ -172,6 +175,7 @@ function compareText(a: string, b: string): number {
 
 function totalsOf(orders: LedgerOrder[], manual: LedgerManualEntry[]): LedgerTotals {
   const t: LedgerTotals = {
+    discountCents: 0,
     revenueCents: 0,
     qty: 0,
     deliveryFeeCents: 0,
@@ -181,6 +185,7 @@ function totalsOf(orders: LedgerOrder[], manual: LedgerManualEntry[]): LedgerTot
   for (const o of orders) {
     if (!isValidOrder(o)) continue;
     if (o.paid) {
+      t.discountCents += o.discountCents ?? 0;
       t.revenueCents += o.totalCents;
       t.deliveryFeeCents += o.deliveryFeeCents;
       t.qty += orderQty(o);
@@ -231,6 +236,7 @@ export function dayDetail(
       orderNo: o.orderNo,
       wechatId: o.wechatId,
       items: o.items,
+      discountCents: o.discountCents ?? 0,
       totalCents: o.totalCents,
       deliveryFeeCents: o.deliveryFeeCents,
       paid: o.paid,
@@ -277,7 +283,7 @@ export function monthSummary(
     ...orders.filter(isValidOrder).map(o => o.pickupDate),
     ...manual.map(m => m.date),
   ]);
-  return { month, revenueCents: summary.revenueCents, qty: summary.qty,
+  return { month, discountCents: summary.discountCents, revenueCents: summary.revenueCents, qty: summary.qty,
     deliveryFeeCents: summary.deliveryFeeCents, receivableCents: summary.receivableCents,
     byMethod: summary.byMethod, days: summary.days.filter(d => activeDates.has(d.date)) };
 }

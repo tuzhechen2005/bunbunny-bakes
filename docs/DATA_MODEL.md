@@ -111,7 +111,8 @@ F1 回归：`tests/db/flavors.test.ts` 覆盖混合口味的整天取整、独�
 | wechatId | text | 去掉首尾空格，1–40 个字符 |
 | fulfillment | enum | `PICKUP` / `DELIVERY` |
 | status | enum | 见第 2 节 |
-| subtotalCents / deliveryFeeCents / totalCents | int | 下单或改单时算好存下 |
+| subtotalCents / deliveryFeeCents / totalCents | int | 下单或改单时算好存下；total = subtotal − discount + delivery fee |
+| couponId / discountCents | uuid? / int | D197：券关联、折扣（默认 0）；金额与兑换同事务 |
 | note | text? | 顾客备注，最多 300 字 |
 | cutoffAt | timestamptz | 见 `CAPACITY_RULES.md` 第 6 节 |
 | source | enum | `WEB` / `ADMIN` |
@@ -136,6 +137,7 @@ F1 回归：`tests/db/flavors.test.ts` 覆盖混合口味的整天取整、独�
 | qty | int | ≥ 1 |
 | unitPriceCents / bundleSize / bundlePriceCents | 快照 | 价格按快照算，以后改价不影响 |
 | lineTotalCents | int | |
+| isGift | bool | 默认 false；D197 赠品独立 $0 行，仍占容量 |
 
 订单行 `(orderId, productId, flavorId)` 唯一，另有部分唯一索引限制每个订单商品最多一行 NULL 口味。
 重复购物车行只按商品＋口味合并。店主改单中同商品同口味沿用数据库中的价格/名称快照（D45），
@@ -394,3 +396,31 @@ applies migrations to that database without connecting to a maintenance database
 查询可用日期使用 REPEATABLE READ READ ONLY 快照；公开池只投影数量、门槛、状态，不包含订单数/顾客/备注。
 
 Round 1: no schema/migration changes. Product updates lock only today's/future OpenDate rows, and only for changed saleMode/capacity fields, before locking the product. Re-grandfathering preserves existing GroupPool rows. Conversion confirms and audits in the same transaction. All readers reuse loadPoolReservations (open qty / closed sold). See CAPACITY_RULES for FIFO and inherited edit fields.
+
+## Thanksgiving draw (D196–D198)
+
+Additive migration `20261129120000_thanksgiving_draw`:
+
+- DrawCampaign singleton: enabled, startAt/endAt/couponEndAt timestamptz.
+- DrawPrize: label/kind, thresholdCents/amountCents, optional productId/flavorId, qty,
+  integer weight/cap/awarded/sort, active. Coupon terms are copied at spin time.
+- DrawCode: unique random code, OWNER|ORDER source, unique optional orderId, usedAt, createdAt.
+- DrawCoupon: unique redeem code and drawCodeId, prize provenance, normalized identity,
+  source, immutable prize terms, expiresAt, AVAILABLE|REDEEMED|EXPIRED, voided,
+  unique optional redeemedOrderId. Expiry is evaluated on reads/redemption; no job changes orders.
+- DrawOwnerClaim: identity primary key and unique couponId; permanent once first redeemed.
+- Order: nullable couponId, discountCents default 0. Historical cancelled orders may refer to a
+  returned coupon; redeemedOrderId identifies the sole current redemption.
+- OrderItem: isGift default false; line identity adds this flag so bought/gift food never shares
+  pricing bundles. Gift CHECK requires zero unit and line price. Existing lines remain unchanged.
+
+Lock order: OpenDate(s) → Order (existing mutations) → Product SHARE → owner identity advisory
+lock → conditional coupon update. Spin/config alone use DrawCampaign FOR UPDATE. Status issuance
+reads config without acquiring the spin lock. No draw write acquires OpenDate after a coupon lock.
+Order insertion, redemption, gifts, audit and outbox all commit or roll back together.
+
+Real Postgres tests: `tests/db/draw.test.ts`, `tests/db/draw.api.test.ts`,
+`tests/db/migration.draw.test.ts`; pure math and net ledger: `tests/unit/draw.test.ts`. Test DB
+`bunbunny_draw_test` only. Existing globalSetup connects to postgres, so restricted local checks
+use a temporary Vitest config without globalSetup after explicitly deploying migrations to the
+validated test DB; globalSetup.ts itself is unchanged.

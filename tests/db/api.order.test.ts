@@ -58,6 +58,9 @@ describe("GET /api/o/{token}", () => {
         "canCancel",
         "cancelDeadlineLabel",
         "deliveryFeeCents",
+        "discountCents",
+        "drawCode",
+        "drawUsed",
         "fulfillment",
         "items",
         "note",
@@ -76,6 +79,7 @@ describe("GET /api/o/{token}", () => {
     expect(j.items[0].imageUrl).toBeNull();
     expect(j).toMatchObject({
       coinsOnPickup: Math.floor(o.subtotalCents / 100) * 10,
+      discountCents: 0, drawCode: null, drawUsed: false,
       orderNo: o.orderNo,
       pickupDate: "2026-10-22",
       pickupDateLabel: "10/22 周四",

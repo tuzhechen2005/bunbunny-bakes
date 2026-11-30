@@ -1,3 +1,5 @@
+import { issueOrderDrawCode } from './draw';
+import { findOrderCoupon, orderCouponPricing, returnOrderCoupon, removeOrderCoupon, restoreOrderCoupon } from './drawOrder';
 import { validateStock, validateGroupChoices } from "./groupStock";
 import { syncOrderCoins } from "./economy";
 // Changing existing orders: customer cancel, owner status changes, payment, and edits
@@ -66,6 +68,7 @@ export interface OrderSummary {
   orderNo: string;
   status: OrderStatus;
   pickupDate: LocalDate;
+  discountCents: number;
   subtotalCents: number;
   deliveryFeeCents: number;
   totalCents: number;
@@ -206,6 +209,7 @@ function summaryOf(o: {
   orderNo: string;
   status: OrderStatus;
   pickupDate: Date;
+  discountCents: number;
   subtotalCents: number;
   deliveryFeeCents: number;
   totalCents: number;
@@ -218,6 +222,7 @@ function summaryOf(o: {
     orderNo: o.orderNo,
     status: o.status,
     pickupDate: fromDbDate(o.pickupDate),
+    discountCents: o.discountCents,
     subtotalCents: o.subtotalCents,
     deliveryFeeCents: o.deliveryFeeCents,
     totalCents: o.totalCents,
@@ -232,6 +237,7 @@ const summarySelect = {
   orderNo: true,
   status: true,
   pickupDate: true,
+  discountCents: true,
   subtotalCents: true,
   deliveryFeeCents: true,
   totalCents: true,
@@ -303,6 +309,7 @@ export async function customerCancel(
       throw new AppError("NOT_CANCELLABLE");
     }
 
+    await returnOrderCoupon(tx,order,now);
     await tx.order.update({
       where: { id: order.id },
       data: { status: "CANCELLED", cancelledAt: now, cancelledBy: "CUSTOMER", updatedAt: nextUpdatedAt(order.updatedAt, now) },
@@ -362,6 +369,8 @@ export async function adminChangeStatus(
       },
       select: summarySelect,
     });
+    if (["CANCELLED","REJECTED"].includes(data.to)) await returnOrderCoupon(tx,order,now);
+    if (["CONFIRMED","BAKING","READY","COMPLETED"].includes(data.to)) await issueOrderDrawCode(tx,order.id,now);
     await syncOrderCoins(tx, order, data.to, now);
     await writeAudit(tx, {
       actor: "ADMIN",
@@ -390,7 +399,9 @@ export async function adminCorrectStatus(
   const data = parseAdmin(adminCorrectStatusSchema, input);
 
   return runLocked(db, async (tx) => {
-    const { order, date } = await lockOrder(tx, { id: data.orderId });
+    const locked = await lockOrder(tx, { id: data.orderId });
+    let order = locked.order;
+    const date = locked.date;
     assertFresh(order, data.expectedUpdatedAt);
 
     if (!correctStatus(order.status, data.to).ok) {
@@ -399,6 +410,8 @@ export async function adminCorrectStatus(
 
     let violations: Violation[] = [];
     if (correctionReoccupies(order.status, data.to)) {
+      await restoreOrderCoupon(tx,order,now);
+      order = await tx.order.findUniqueOrThrow({where:{id:order.id},include:orderInclude});
       await lockCartProducts(tx, order.items);
       await validateStock(tx, date, order.items, now, order.id, false);
       violations = await violationsFor(tx, order.id, date, {
@@ -422,6 +435,8 @@ export async function adminCorrectStatus(
     }
 
     const updated = await tx.order.update({ where: { id: order.id }, data: data2, select: summarySelect });
+    if (["CANCELLED","REJECTED"].includes(data.to)) await returnOrderCoupon(tx,order,now);
+    if (["CONFIRMED","BAKING","READY","COMPLETED"].includes(data.to)) await issueOrderDrawCode(tx,order.id,now);
     await syncOrderCoins(tx, order, data.to, now);
     await writeAudit(tx, {
       actor: "ADMIN",
@@ -505,7 +520,7 @@ export async function adminEditOrder(
     assertFresh(order, data.expectedUpdatedAt);
 
     // --- new content
-    const oldCart: CartLine[] = mergeLines(order.items.map((i) => ({ productId: i.productId, flavorId: i.flavorId, stockLotId: i.stockLotId, ifNotFormed: i.ifNotFormed, qty: i.qty })));
+    const oldCart: CartLine[] = mergeLines(order.items.filter(i => !i.isGift).map((i) => ({ productId: i.productId, flavorId: i.flavorId, stockLotId: i.stockLotId, ifNotFormed: i.ifNotFormed, qty: i.qty })));
     const newDate = data.pickupDate ?? oldDate;
     const dateChanged = newDate !== oldDate;
     const newCart = data.items ? mergeLines(data.items.map(line => {
@@ -531,10 +546,10 @@ export async function adminEditOrder(
 
     // --- products: new ones must exist and not be ARCHIVED (PAUSED is fine for the owner)
     const settings = await loadSettings(tx);
-    await lockCartProducts(tx, newCart);
+    await lockCartProducts(tx, [...newCart,...order.items.filter(i=>i.isGift)]);
     const products = await loadProductMap(tx);
     const existingByProduct = new Map(order.items.map((i) => [i.productId, i]));
-    const existingByLine = new Map(order.items.map((i) => [lineKey(i), i]));
+    const existingByLine = new Map(order.items.filter(i => !i.isGift).map((i) => [lineKey(i), i]));
     if (data.items) {
       const legacyProducts = new Set(order.items.filter(i => i.flavorId === null).map(i => i.productId));
       validateFlavors(newCart, products, legacyProducts, new Set(existingByLine.keys()));
@@ -607,10 +622,37 @@ export async function adminEditOrder(
           totalCents: order.totalCents,
         };
 
+    // Revalidate against the actual edited snapshot subtotal; never price a gift as paid food.
+    let couponId = order.couponId;
+    let discountCents = 0;
+    let gift = order.items.filter(i=>i.isGift);
+    if (couponId) {
+      const coupon = await tx.drawCoupon.findUnique({where:{id:couponId}});
+      let valid = false;
+      try {
+        if (coupon && isOccupying(order.status)) {
+          await findOrderCoupon(tx,coupon.code,newWechatId,newDate,now,order.id);
+          const applied = orderCouponPricing(coupon,totals.subtotalCents,totals.deliveryFeeCents);
+          discountCents = applied.discountCents;
+          valid = true;
+        }
+      } catch(e) { if (!(e instanceof AppError)) throw e; }
+      if (!valid) {
+        await removeOrderCoupon(tx,order,now);
+        couponId = null;
+        gift = [];
+      }
+    }
+    totals.totalCents = totals.subtotalCents - discountCents + totals.deliveryFeeCents;
+    if (isOccupying(order.status) && gift.length) {
+      violations = await violationsFor(tx,order.id,newDate,{items:[...newCart,...gift],fulfillment:newFulfillment},products);
+      if (violations.length && !data.override) throw new AppError('OVER_LIMIT',{extra:{violations}});
+    }
+
     // --- cutoff (CAPACITY_RULES §6: recomputed on owner edits)
     const newCutoffAt =
       itemsChanged || dateChanged
-        ? (newCart.some(l => !l.stockLotId) ? computeCutoffAt(newDate, leadDaysOf(newCart.filter(l => !l.stockLotId), products), settings.cutoffTime) : stockCutoff ?? order.cutoffAt)
+        ? (newCart.some(l => !l.stockLotId) ? computeCutoffAt(newDate, leadDaysOf([...newCart.filter(l => !l.stockLotId),...gift], products), settings.cutoffTime) : stockCutoff ?? order.cutoffAt)
         : order.cutoffAt;
 
     // --- D52: a new number on the new date (both days are locked); viewToken never changes
@@ -618,7 +660,7 @@ export async function adminEditOrder(
 
     // --- writes
     if (itemsChanged) {
-      await tx.orderItem.deleteMany({ where: { orderId: order.id } });
+      await tx.orderItem.deleteMany({ where: { orderId: order.id, isGift: false } });
       await tx.orderItem.createMany({
         data: lines.map((l, i) => ({
           orderId: order.id,
@@ -646,7 +688,7 @@ export async function adminEditOrder(
         wechatId: newWechatId,
         note: newNote,
         cutoffAt: newCutoffAt,
-        ...totals,
+        ...totals, couponId, discountCents,
         updatedAt: nextUpdatedAt(order.updatedAt, now),
       },
       select: summarySelect,
@@ -676,6 +718,8 @@ export async function adminEditOrder(
         subtotalCents: order.subtotalCents,
         deliveryFeeCents: order.deliveryFeeCents,
         totalCents: order.totalCents,
+        couponId: order.couponId,
+        discountCents: order.discountCents,
         cutoffAt: order.cutoffAt,
       },
       after: {
@@ -694,7 +738,8 @@ export async function adminEditOrder(
           qty: l.qty,
           lineTotalCents: pricing.lines[i].lineTotalCents,
         })),
-        ...totals,
+        ...totals, couponId, discountCents,
+        ...(gift.length ? { gifts: gift.map(i => ({ productId: i.productId, flavorId: i.flavorId, name: i.nameSnapshot, qty: i.qty, lineTotalCents: 0 })) } : {}),
         cutoffAt: newCutoffAt,
       },
       reason: data.reason,

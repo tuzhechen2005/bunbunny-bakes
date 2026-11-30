@@ -737,3 +737,47 @@ Ledger UI helpers (`src/domain/ledger.ts`, D190): `rangeSummary(from,to,orders,m
 - Customer GROUP order lines add willBake:boolean (FIFO rule in CAPACITY_RULES). Stock lines return stock:true instead of stockLotId. Admin details retain lot IDs.
 - Admin edits preserve omitted stockLotId/ifNotFormed for the same product/flavour; explicit null clears. Ambiguous multiple old lines require explicit stockLotId or null. New GROUP lines default to CONTACT.
 - Same-day mixed carts return CUTOFF in availability; FAILED pool decisions return FULL even for empty pools. Conversion confirms and audits the pool; fail/reopen with sold converted inventory returns VALIDATION.
+
+## Thanksgiving draw backend (D196–D198)
+
+All draw responses are private/no-store on public endpoints. Public POSTs require JSON and
+same-origin policy; hash-IP limit 30 attempts/10 minutes. Errors follow existing envelopes;
+unavailable/invalid/unknown/used draw code or invalid coupon returns generic VALIDATION.
+
+| Method/path | Body / response |
+|---|---|
+| GET `/api/draw` | `{active,endAt,prizes:[{slot,label,kind}]}`; no weights/caps/remaining |
+| POST `/api/draw/spin` | `{code,wechatId}` → `{slot,label,kind,coupon:{code,expiresAt}}` |
+| POST `/api/draw/coupons` | `{codes:string[1..20],wechatId}` → `{coupons:[{code,label,kind,thresholdCents,amountCents,productId,flavorId,qty,expiresAt,status}]}`; unmatched rows omitted |
+| POST `/api/draw/quote` | `{couponCode,wechatId,pickupDate,fulfillment,items,giftFlavorId?}` → `{subtotalCents,deliveryFeeCents,discountCents,totalCents,missingCents,pickupEndDate,gift,capacityAvailable}`; no redemption |
+| GET `/api/admin/draw` | `{campaign,prizes}` including settings, weights/caps/counts |
+| PATCH `/api/admin/draw` | full `{enabled,startAt,endAt,couponEndAt}` ISO timestamps → campaign |
+| POST `/api/admin/draw/prizes` | full prize fields below → prize |
+| PATCH `/api/admin/draw/prizes/:id` | full prize fields → prize; sort changes wheel order |
+| PATCH `/api/admin/draw/prizes/order` | `{ids:string[]}` containing every stored prize id once → `{ids}`; atomic reordering |
+| DELETE `/api/admin/draw/prizes/:id` | `{ok:true}`; awarded prizes archive (inactive) to retain provenance |
+| POST `/api/admin/draw/codes` | `{count:1..1000}` → `{codes:string[]}`; copy immediately |
+| GET `/api/admin/draw/codes?source=OWNER&used=false&cursor=…` | `{codes:[{id,source,orderId,usedAt,createdAt}]}`; 100/page, next cursor = last id; tokens omitted |
+| GET `/api/admin/draw/coupons?cursor=…` | `{coupons:[…]}`; spin records with drawCodeId/prizeId, normalized identity, redemption status/order; 100/page |
+| POST `/api/admin/draw/coupons/:id/void` | `{}` → `{ok:true}`; redeemed coupons reject |
+
+Prize body: `{label,kind:"COUPON"|"GIFT",thresholdCents?:0,amountCents?:0,
+productId?:null,flavorId?:null,qty?:1,weight:1..1000000,cap:number|null,sort:0..7,active}`.
+COUPON requires positive amount/no product; active GIFT requires product/zero amount.
+Cap cannot be lowered below already awarded. Up to eight stored prize slots. Missing seed gift
+products remain inactive, so visible wheel may initially contain only five slots; configure gift
+products before showing the intended eight-slot wheel. Stable slot indices follow sort then id.
+
+Order integration:
+
+- `POST /api/orders` additionally accepts `couponCode?`, `giftFlavorId?`. Same for owner create
+  service. Never send gifts inside `items`; server appends them after pricing paid items.
+- `POST /api/availability` accepts those fields plus `wechatId,pickupDate` when couponCode is
+  supplied. Adds `couponPreview` (quote shape) and pricing.discountCents; dates include gift
+  capacity when threshold is met; dates after pickupEndDate are omitted. Paid-cart quantity limits exclude the server-owned gift; gift split/reduce hints are omitted. Quote is display-only; create always recomputes under lock.
+- Customer order view adds `discountCents`, `drawCode:string|null`, `drawUsed:boolean`.
+  Gifts have 赠品 in name and lineTotalCents 0. Admin detail/status summary add discountCents.
+- Admin edit `items` contains paid lines only. Existing gift is retained/revalidated by backend;
+  invalid coupon removes discount and gift, returns coupon, and writes order.coupon.remove audit.
+- Ledger range/month/day adds discountCents (paid effective orders only); totals remain net.
+  Email has a separate 优惠 line; gift lines remain separate from bought food.

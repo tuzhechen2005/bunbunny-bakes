@@ -69,6 +69,7 @@ describe("POST /api/availability", () => {
   it("prices with P7 free delivery and a gap", async () => {
     const low = await (await call({ items: [{ productId: ids.redBean, qty: 4 }], fulfillment: "DELIVERY" })).json();
     expect(low.pricing).toEqual({
+      discountCents: 0,
       subtotalCents: 899,
       deliveryFeeCents: 500,
       totalCents: 1399,
@@ -113,9 +114,10 @@ describe("POST /api/availability", () => {
   it("never leaks grams or limits", async () => {
     await createOpenDate("2026-10-22");
     const body = await (await call({ items: [{ productId: ids.redBean, qty: 1 }], fulfillment: "PICKUP" })).json();
-    expect(Object.keys(body).sort()).toEqual(["cartProblems", "dates", "orderingEnabled", "pricing"]);
+    expect(Object.keys(body).sort()).toEqual(["cartProblems", "couponPreview", "dates", "orderingEnabled", "pricing"]);
     expect(Object.keys(body.pricing).sort()).toEqual([
       "deliveryFeeCents",
+      "discountCents",
       "freeDeliveryGapCents",
       "subtotalCents",
       "totalCents",

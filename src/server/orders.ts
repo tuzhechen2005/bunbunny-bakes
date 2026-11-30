@@ -1,3 +1,6 @@
+import { findOrderCoupon, couponGift, orderCouponPricing, redeemOrderCoupon } from './drawOrder';
+import { issueOrderDrawCode } from './draw';
+import type { DrawCoupon } from '@/generated/prisma/client';
 import { validateStock, validateGroupChoices } from "./groupStock";
 // Order creation transactions (DATA_MODEL.md §4; CAPACITY_RULES.md §6–§8; D37, D38).
 //
@@ -35,6 +38,8 @@ import { allocateSeq } from "./seq";
 import { newViewToken } from "./tokens";
 
 export interface CreateOrderInput {
+  couponCode?: string | null;
+  giftFlavorId?: string | null;
   items: CartLine[];
   pickupDate: LocalDate;
   fulfillment: Fulfillment;
@@ -81,6 +86,8 @@ function cartCutoff(cart: CartLine[], date: LocalDate, products: ProductInfoMap,
 }
 
 interface InsertInput {
+  coupon?: DrawCoupon | null;
+  gift?: CartLine[];
   date: LocalDate;
   cart: CartLine[];
   fulfillment: Fulfillment;
@@ -114,6 +121,19 @@ async function insertOrder(tx: Tx, input: InsertInput) {
     freeDeliveryMinCents: settings.freeDeliveryMinCents,
   });
 
+  const couponPricing = orderCouponPricing(input.coupon ?? null, pricing.subtotalCents, pricing.deliveryFeeCents);
+  const gifts = (input.gift ?? []).map(l => ({
+    productId: l.productId,
+    flavorId: l.flavorId,
+    flavorName: currentLinePrice(l, products[l.productId]).flavorName,
+    nameSnapshot: `赠品 · ${products[l.productId].name}`,
+    qty: l.qty,
+    unitPriceCents: 0,
+    bundleSize: 1,
+    bundlePriceCents: null,
+    lineTotalCents: 0,
+    isGift: true,
+  }));
   const { seq, orderNo } = await allocateSeq(tx, date);
   const viewToken = newViewToken();
   const isAdmin = source === "ADMIN";
@@ -130,7 +150,9 @@ async function insertOrder(tx: Tx, input: InsertInput) {
       confirmedAt: isAdmin ? now : null,
       subtotalCents: pricing.subtotalCents,
       deliveryFeeCents: pricing.deliveryFeeCents,
-      totalCents: pricing.totalCents,
+      totalCents: couponPricing.totalCents,
+      discountCents: couponPricing.discountCents,
+      couponId: input.coupon?.id ?? null,
       note: input.note,
       cutoffAt: input.cutoffAt,
       source,
@@ -139,7 +161,7 @@ async function insertOrder(tx: Tx, input: InsertInput) {
       createdAt: now,
       updatedAt: now,
       items: {
-        create: lines.map((l, i) => ({
+        create: [...lines.map((l, i) => ({
           stockLotId: l.stockLotId,
           ifNotFormed: l.ifNotFormed,
           productId: l.productId,
@@ -151,7 +173,7 @@ async function insertOrder(tx: Tx, input: InsertInput) {
           bundleSize: l.price.bundleSize,
           bundlePriceCents: l.price.bundlePriceCents,
           lineTotalCents: pricing.lines[i].lineTotalCents,
-        })),
+        })), ...gifts],
       },
     },
     select: { id: true, orderNo: true, viewToken: true, status: true },
@@ -182,12 +204,17 @@ async function insertOrder(tx: Tx, input: InsertInput) {
       })),
       subtotalCents: pricing.subtotalCents,
       deliveryFeeCents: pricing.deliveryFeeCents,
-      totalCents: pricing.totalCents,
+      totalCents: couponPricing.totalCents,
+      discountCents: couponPricing.discountCents,
+      couponId: input.coupon?.id ?? null,
+      ...(gifts.length ? { gifts } : {}),
       cutoffAt: input.cutoffAt,
     },
     at: now,
   });
 
+  if (input.coupon) await redeemOrderCoupon(tx,input.coupon,order.id,now);
+  if (isAdmin) await issueOrderDrawCode(tx,order.id,now);
   return order;
 }
 
@@ -263,9 +290,12 @@ export async function createCustomerOrder(
       }
 
       // 5. Products and the per-item max (on merged quantities).
-      await lockCartProducts(tx, cart);
+      const coupon = data.couponCode ? await findOrderCoupon(tx,data.couponCode,data.wechatId,date,now) : null;
+      const gift = couponGift(coupon,data.giftFlavorId);
+      const capacityCart = [...cart,...gift];
+      await lockCartProducts(tx, capacityCart);
       const products = await loadProductMap(tx);
-      const unavailable = cart.filter(
+      const unavailable = capacityCart.filter(
         (l) => !has(products, l.productId) || products[l.productId].status !== "ACTIVE",
       );
       if (unavailable.length) {
@@ -273,10 +303,10 @@ export async function createCustomerOrder(
           extra: { productIds: unavailable.map((l) => l.productId) },
         });
       }
-      validateFlavors(cart, products);
+      validateFlavors(capacityCart, products);
       validateGroupChoices(cart, products);
-      if (date === localDateOf(now) && cart.some(l => !l.stockLotId)) throw new AppError('CUTOFF_PASSED');
-      for (const line of cart) if (!line.stockLotId && products[line.productId]?.saleMode === 'GROUP') {
+      if (date === localDateOf(now) && capacityCart.some(l => !l.stockLotId)) throw new AppError('CUTOFF_PASSED');
+      for (const line of capacityCart) if (!line.stockLotId && products[line.productId]?.saleMode === 'GROUP') {
         const failed = await tx.groupPool.findFirst({ where: { date: toDbDate(date), productId: line.productId, flavorId: line.flavorId ?? null, decision: 'FAILED' } });
         if (failed) throw new AppError('FULL');
       }
@@ -288,7 +318,7 @@ export async function createCustomerOrder(
       }
 
       // 6. Cutoff: now < cutoff, strictly.
-      const preorder = cart.filter(l => !l.stockLotId);
+      const preorder = capacityCart.filter(l => !l.stockLotId);
       const preorderCutoff = preorder.length ? cartCutoff(preorder, date, products, settings) : null;
       if (preorderCutoff && !isBeforeCutoff(now, preorderCutoff)) throw new AppError("CUTOFF_PASSED");
       const stockCutoff = await validateStock(tx, date, cart, now);
@@ -296,7 +326,7 @@ export async function createCustomerOrder(
       if (!isBeforeCutoff(now, cutoffAt)) throw new AppError("CUTOFF_PASSED");
 
       // 6b. Pickup weekdays (D115): checked under the day lock, before capacity.
-      const weekday = weekdayViolations(date, cart, products);
+      const weekday = weekdayViolations(date, capacityCart, products);
       if (weekday.length) {
         throw new AppError("WEEKDAY_UNAVAILABLE", { extra: { productIds: weekday.map((v) => v.productId) } });
       }
@@ -326,7 +356,7 @@ export async function createCustomerOrder(
       const check = checkDay({
         date,
         existing: day.orders,
-        candidate: { items: cart, fulfillment: data.fulfillment },
+        candidate: { items: capacityCart, fulfillment: data.fulfillment },
         products,
         limits: day.limits,
       });
@@ -336,7 +366,7 @@ export async function createCustomerOrder(
       // 9. Writes.
       const order = await insertOrder(tx, {
         date,
-        cart,
+        cart, coupon, gift,
         fulfillment: data.fulfillment,
         wechatId: data.wechatId,
         note: data.note,
@@ -414,9 +444,12 @@ export async function createAdminOrder(
     }
 
     const settings = await loadSettings(tx);
-    await lockCartProducts(tx, cart);
+    const coupon = data.couponCode ? await findOrderCoupon(tx,data.couponCode,data.wechatId,date,now) : null;
+      const gift = couponGift(coupon,data.giftFlavorId);
+      const capacityCart = [...cart,...gift];
+      await lockCartProducts(tx, capacityCart);
     const products = await loadProductMap(tx);
-    const unavailable = cart.filter(
+    const unavailable = capacityCart.filter(
       (l) => !has(products, l.productId) || products[l.productId].status === "ARCHIVED",
     );
     if (unavailable.length) {
@@ -425,17 +458,17 @@ export async function createAdminOrder(
       });
     }
 
-    validateFlavors(cart, products);
+    validateFlavors(capacityCart, products);
     validateGroupChoices(cart, products);
     const stockCutoff = await validateStock(tx, date, cart, now);
     const day = await loadDayContext(tx, date, settings, products);
     // Weekday restrictions (D115) are overridable like capacity, with the same reason flow.
     const violations: Violation[] = [
-      ...weekdayViolations(date, cart, products),
+      ...weekdayViolations(date, capacityCart, products),
       ...checkDay({
         date,
         existing: day.orders,
-        candidate: { items: cart, fulfillment: data.fulfillment },
+        candidate: { items: capacityCart, fulfillment: data.fulfillment },
         products,
         limits: day.limits,
       }).violations,
@@ -446,11 +479,11 @@ export async function createAdminOrder(
     }
 
     // Stored for reference; the owner is never bound by it.
-    const preorder = cart.filter(l => !l.stockLotId);
+    const preorder = capacityCart.filter(l => !l.stockLotId);
     const cutoffAt = preorder.length ? cartCutoff(preorder, date, products, settings) : stockCutoff!;
     const order = await insertOrder(tx, {
       date,
-      cart,
+      cart, coupon, gift,
       fulfillment: data.fulfillment,
       wechatId: data.wechatId,
       note: data.note,
