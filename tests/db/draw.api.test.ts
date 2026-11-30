@@ -27,10 +27,18 @@ it.each([undefined,'2026-12-03'])('invalid coupon preserves normal availability 
  expect(response.status).toBe(200);const body=await response.json();expect(body.pricing.totalCents).toBe(249);expect(body.dates).toHaveLength(1);
  expect(body.couponPreview).toEqual(pickupDate?{valid:false,reason:'VALIDATION'}:null);
 });
-it('availability with a coupon is rate limited even without pickup date',async()=>{
+it.each([undefined, '2026-12-03'])('rate-limited coupon preserves availability (pickup %s)',async pickupDate=>{
  await createSettings({orderingEnabled:true});const productId=(await createDefaultProducts()).redBean;
  const {rateLimitDraw}=await import('@/server/draw');const {hashIp}=await import('@/server/tokens');
  for(let i=0;i<120;i++)await rateLimitDraw(db,hashIp('1.2.3.4',process.env.IP_HASH_SECRET!),now,'availability');
- const response=await POST(new Request('http://localhost/api/availability',{method:'POST',headers:{'content-type':'application/json','x-forwarded-for':'1.2.3.4'},body:JSON.stringify({items:[{productId,qty:1}],fulfillment:'PICKUP',couponCode:'bad'})}));
- expect(response.status).toBe(429);
+ await createOpenDate('2026-12-03');
+ const request = (couponCode: string) => new Request('http://localhost/api/availability',{method:'POST',headers:{'content-type':'application/json','x-forwarded-for':'1.2.3.4'},body:JSON.stringify({items:[{productId,qty:1}],fulfillment:'PICKUP',pickupDate,couponCode})});
+ const response=await POST(request('bad'));
+ expect(response.status).toBe(200);
+ const body=await response.json();
+ expect(body.couponPreview).toEqual({valid:false,reason:'RATE_LIMITED'});
+ expect(body.pricing.totalCents).toBe(249);expect(body.dates).toHaveLength(1);
+ const empty=await POST(request(''));
+ expect(empty.status).toBe(200);
+ expect(await empty.json()).toEqual({...body,couponPreview:null});
 });

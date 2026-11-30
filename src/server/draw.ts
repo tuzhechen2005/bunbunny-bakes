@@ -77,6 +77,17 @@ export async function issueOrderDrawCode(tx: Tx, orderId: string, now: Date) {
     await writeAudit(tx, { actor: 'ADMIN', action: 'draw.code.issue', entityType: 'Order', entityId: orderId, at: now });
 }
 
+// Cancellation history also covers already-spun codes retired before explicit revoke audits.
+export async function isDrawCodeRetired(db: DbClient | Tx, code: { id: string; orderId: string | null }) {
+    return !!await db.auditLog.findFirst({ where: { OR: [
+        { action: 'draw.code.revoke', entityType: 'DrawCode', entityId: code.id },
+        ...(code.orderId ? [{ entityType: 'Order', entityId: code.orderId,
+            action: { in: ['order.cancel', 'order.status', 'order.status_correct'] },
+            OR: [{ after: { path: ['status'], equals: 'CANCELLED' } }, { after: { path: ['status'], equals: 'REJECTED' } }],
+        }] : []),
+    ] }, select: { id: true } });
+}
+
 // Serialize with spin: either revoke the unused code or void its available win.
 // usedAt also marks retired codes; AuditLog distinguishes cancellation from a spin.
 export async function revokeOrderDrawRewards(tx: Tx, orderId: string, actor: Actor, now: Date) {
@@ -85,6 +96,8 @@ export async function revokeOrderDrawRewards(tx: Tx, orderId: string, actor: Act
     if (!code) return;
     if (!code.usedAt) {
         await tx.drawCode.update({ where: { id: code.id }, data: { usedAt: now } });
+    }
+    if (!await isDrawCodeRetired(tx, code)) {
         await writeAudit(tx, { actor, action: 'draw.code.revoke', entityType: 'DrawCode', entityId: code.id, after: { orderId }, at: now });
     }
     const coupon = await tx.drawCoupon.findUnique({ where: { drawCodeId: code.id } });

@@ -207,3 +207,60 @@ it('confirmation outside the campaign window issues no code',async()=>{
  await adminChangeStatus(db,{orderId:o.id,to:'CONFIRMED',expectedUpdatedAt:row.updatedAt.toISOString()},new Date('2026-12-08'));
  expect(await db.drawCode.count({where:{orderId:o.id}})).toBe(0);
 });
+
+import { getCustomerOrderView } from '@/server/orderView';
+it.each(['CANCELLED', 'REJECTED'] as const)('editing %s caps discount and restore recomputes from coupon', async status => {
+ await db.drawPrize.updateMany({data:{amountCents:700}});
+ const o=await order(await win());
+ let row=await db.order.findUniqueOrThrow({where:{id:o.id}});
+ await adminChangeStatus(db,{orderId:o.id,to:status,reason:'cancel',expectedUpdatedAt:row.updatedAt.toISOString()},now);
+ row=await db.order.findUniqueOrThrow({where:{id:o.id}});
+ await adminEditOrder(db,{orderId:o.id,items:[{productId,qty:1}],expectedUpdatedAt:row.updatedAt.toISOString()},now);
+ row=await db.order.findUniqueOrThrow({where:{id:o.id}});
+ expect(row).toMatchObject({subtotalCents:249,discountCents:249,totalCents:0});
+ await adminEditOrder(db,{orderId:o.id,items:[{productId,qty:4}],expectedUpdatedAt:row.updatedAt.toISOString()},now);
+ row=await db.order.findUniqueOrThrow({where:{id:o.id}});
+ expect(row.discountCents).toBe(249);
+ await adminCorrectStatus(db,{orderId:o.id,to:'CONFIRMED',reason:'restore',expectedUpdatedAt:row.updatedAt.toISOString()},now);
+ expect(await db.order.findUniqueOrThrow({where:{id:o.id}})).toMatchObject({subtotalCents:899,discountCents:700,totalCents:199});
+});
+it.each(['CANCELLED', 'REJECTED'] as const)('restoring edited %s order rechecks coupon threshold', async status => {
+ await db.drawPrize.updateMany({data:{amountCents:700,thresholdCents:800}});
+ const o=await order(await win());
+ let row=await db.order.findUniqueOrThrow({where:{id:o.id}});
+ await adminChangeStatus(db,{orderId:o.id,to:status,reason:'cancel',expectedUpdatedAt:row.updatedAt.toISOString()},now);
+ row=await db.order.findUniqueOrThrow({where:{id:o.id}});
+ await adminEditOrder(db,{orderId:o.id,items:[{productId,qty:1}],expectedUpdatedAt:row.updatedAt.toISOString()},now);
+ row=await db.order.findUniqueOrThrow({where:{id:o.id}});
+ await adminCorrectStatus(db,{orderId:o.id,to:'CONFIRMED',reason:'restore',expectedUpdatedAt:row.updatedAt.toISOString()},now);
+ expect(await db.order.findUniqueOrThrow({where:{id:o.id}})).toMatchObject({couponId:null,discountCents:0,totalCents:249});
+});
+it.each(['CANCELLED', 'REJECTED'] as const)('returning a win from a %s issuer voids it even after issuer restoration', async status => {
+ const issuer=await order(await win());
+ let row=await db.order.findUniqueOrThrow({where:{id:issuer.id}});
+ await adminChangeStatus(db,{orderId:issuer.id,to:'CONFIRMED',expectedUpdatedAt:row.updatedAt.toISOString()},now);
+ const code=await db.drawCode.findUniqueOrThrow({where:{orderId:issuer.id}});
+ expect(await getCustomerOrderView(db,issuer.viewToken,now)).toMatchObject({drawState:'NEW',drawUsed:false});
+ const won=await spinDraw(db,{code:code.code,wechatId:'wx'},now);
+ expect(await getCustomerOrderView(db,issuer.viewToken,now)).toMatchObject({drawState:'SPUN',drawUsed:true});
+ const recipient=await order(won.coupon.code,'2026-12-04');
+ row=await db.order.findUniqueOrThrow({where:{id:issuer.id}});
+ await adminCorrectStatus(db,{orderId:issuer.id,to:status,reason:'retire',expectedUpdatedAt:row.updatedAt.toISOString()},now);
+ expect(await db.drawCoupon.findUniqueOrThrow({where:{code:won.coupon.code}})).toMatchObject({status:'REDEEMED',voided:false});
+ row=await db.order.findUniqueOrThrow({where:{id:issuer.id}});
+ await adminCorrectStatus(db,{orderId:issuer.id,to:'CONFIRMED',reason:'restore',expectedUpdatedAt:row.updatedAt.toISOString()},now);
+ expect(await getCustomerOrderView(db,issuer.viewToken,now)).toMatchObject({drawState:'RETIRED',drawUsed:true});
+ await customerCancel(db,{viewToken:recipient.viewToken},now);
+ const coupon=await db.drawCoupon.findUniqueOrThrow({where:{code:won.coupon.code}});
+ expect(coupon).toMatchObject({status:'EXPIRED',voided:true,redeemedOrderId:null});
+ expect(await db.auditLog.count({where:{action:'draw.coupon.void',entityId:coupon.id}})).toBe(1);
+ await expect(order(won.coupon.code)).rejects.toMatchObject({code:'VALIDATION'});
+});
+it('unspun retired code remains RETIRED in order view after restoration', async () => {
+ const o=await order(await win());let row=await db.order.findUniqueOrThrow({where:{id:o.id}});
+ await adminChangeStatus(db,{orderId:o.id,to:'CONFIRMED',expectedUpdatedAt:row.updatedAt.toISOString()},now);
+ await customerCancel(db,{viewToken:o.viewToken},now);
+ row=await db.order.findUniqueOrThrow({where:{id:o.id}});
+ await adminCorrectStatus(db,{orderId:o.id,to:'CONFIRMED',reason:'restore',expectedUpdatedAt:row.updatedAt.toISOString()},now);
+ expect(await getCustomerOrderView(db,o.viewToken,now)).toMatchObject({drawState:'RETIRED',drawUsed:true});
+});

@@ -631,7 +631,7 @@ export async function adminEditOrder(
 
     // Revalidate against the actual edited snapshot subtotal; never price a gift as paid food.
     let couponId = order.couponId;
-    let discountCents = order.discountCents;
+    let discountCents = Math.min(order.discountCents, totals.subtotalCents);
     let gift = order.items.filter(i=>i.isGift);
     if (couponId && isOccupying(order.status)) {
       const coupon = await tx.drawCoupon.findUnique({where:{id:couponId}});

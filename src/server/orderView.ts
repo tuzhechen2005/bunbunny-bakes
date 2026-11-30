@@ -1,3 +1,4 @@
+import { isDrawCodeRetired } from "./draw";
 import { poolProgress } from "./groupStock";
 import { orderCoins } from "@/domain/economy";
 // GET /api/o/{token} data (API_SPEC §2, DATA_MODEL §2 "顾客看到的状态").
@@ -19,6 +20,7 @@ export type StatusKind = "PENDING" | "CONFIRMED" | "BAKING" | "READY" | "COMPLET
 export interface CustomerOrderView {
   drawCode: string | null;
   drawUsed: boolean;
+  drawState: "NEW" | "SPUN" | "RETIRED";
   orderNo: string;
   /** `imageUrl`: the public product photo (null: none, or the product is gone). */
   items: { isGift?: boolean; poolStatus?: string | null; ifNotFormed?: "CONTACT" | "CANCEL" | null; stock?: true; willBake?: boolean; flavorName: string | null; name: string; qty: number; lineTotalCents: number; imageUrl: string | null }[];
@@ -70,7 +72,7 @@ export async function getCustomerOrderView(
   const order = await db.order.findUnique({
     where: { viewToken: token },
     select: {
-      id: true, createdAt: true, drawCode: {select:{code:true,usedAt:true}},
+      id: true, createdAt: true, drawCode: {select:{id:true,orderId:true,code:true,usedAt:true}},
       orderNo: true,
       status: true,
       fulfillment: true,
@@ -123,6 +125,7 @@ export async function getCustomerOrderView(
   return {
     drawCode: order.drawCode?.code ?? null,
     drawUsed: !!order.drawCode?.usedAt,
+    drawState: order.drawCode && await isDrawCodeRetired(db, order.drawCode) ? "RETIRED" : order.drawCode?.usedAt ? "SPUN" : "NEW",
     orderNo: order.orderNo,
     items: sortedItems.map((i) => ({
       ...(!i.stockLotId && progress.has(`${i.productId}:${i.flavorId ?? ""}`) ? {...progress.get(`${i.productId}:${i.flavorId ?? ""}`),ifNotFormed:i.ifNotFormed} : {}),
