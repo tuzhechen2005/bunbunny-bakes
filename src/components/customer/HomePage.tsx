@@ -26,6 +26,7 @@ import { Rack, type OpenVia, type RackHandle } from "./rack/Rack";
 import { RollingText } from "./rack/RollingText";
 import { OrdersIcon } from "./rack/icons";
 import { SiteFooter } from "./SiteFooter";
+import { ThanksgivingDraw } from "./thanksgiving/ThanksgivingDraw";
 import { useMenu } from "./useMenu";
 import "./rack/home.css";
 
@@ -307,6 +308,8 @@ export function HomePage({ initialMenu = null }: { initialMenu?: Menu | null }) 
     <div className="hm-page" data-compact={phase === "detail" ? "" : undefined}>
       <div className="hm-app">
         <div inert={phase !== "home"}>
+          {/* 感恩节 campaign (D196): shows only while it runs; remove this line and the folder after. */}
+          <ThanksgivingDraw />
           <section ref={heroRef} className="hm-hero" data-testid="hero" data-phase={phase}>
             <header className="hm-hdr">
               <div className="hm-wm" role="img" aria-label={b.brandName}>
