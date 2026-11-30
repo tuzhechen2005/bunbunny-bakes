@@ -34,7 +34,11 @@ export async function fetchDraw(): Promise<DrawConfig | null> {
   }
 }
 
-export async function spin(code: string, wechatId: string, fallback: string): Promise<SpinResult> {
+/**
+ * The server refuses a bad, used or out-of-time code with one generic answer (no guessing which codes exist);
+ * the customer sees our own line for it, and a separate one when they tried too often.
+ */
+export async function spin(code: string, wechatId: string, fallback: string, tooMany = fallback): Promise<SpinResult> {
   try {
     const r = await fetch("/api/draw/spin", {
       method: "POST",
@@ -45,7 +49,8 @@ export async function spin(code: string, wechatId: string, fallback: string): Pr
     const j = (await r.json().catch(() => null)) as
       | { slot?: number; label?: string; kind?: "COUPON" | "GIFT"; coupon?: { code: string; expiresAt: string }; message?: string }
       | null;
-    if (!r.ok || !j || typeof j.slot !== "number" || j.slot < 0 || !j.coupon || !j.label || !j.kind) return { ok: false, message: j?.message || fallback };
+    if (r.status === 429) return { ok: false, message: tooMany };
+    if (!r.ok || !j || typeof j.slot !== "number" || j.slot < 0 || !j.coupon || !j.label || !j.kind) return { ok: false, message: fallback };
     const coupon: WonCoupon = { code: j.coupon.code, expiresAt: j.coupon.expiresAt, label: j.label, kind: j.kind, wechatId: wechatId.trim() };
     saveCoupon(coupon);
     return { ok: true, slot: j.slot, coupon };

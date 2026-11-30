@@ -83,7 +83,7 @@ export function ThanksgivingDraw() {
     if (!wechatId.trim()) return setError(t.needWechat);
     setError(null);
     setSpinning(true);
-    const r = await spin(code, wechatId, t.failed);
+    const r = await spin(code, wechatId, t.failed, t.tooMany);
     if (!r.ok) {
       setSpinning(false);
       return setError(r.message);

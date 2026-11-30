@@ -85,6 +85,17 @@ test.describe("感恩节抽奖", () => {
     await expect(page.getByTestId("tg-banner")).toContainText("我的感恩节券 · 1");
   });
 
+  test("a refused code says why in plain words, not 填写的内容有误", async ({ page }) => {
+    await mock(page, { spinFails: true });
+    await page.goto("/");
+    await page.getByTestId("tg-banner").click();
+    const sheet = page.getByTestId("tg-sheet");
+    await sheet.getByTestId("tg-code").fill("DRAW-WRONG-0000");
+    await sheet.getByTestId("tg-wechat").fill("bunny_fan");
+    await sheet.getByTestId("tg-spin").click();
+    await expect(sheet.getByTestId("tg-error")).toHaveText("这个抽奖码用不了：可能输错了、已经用过，或者活动已经结束");
+  });
+
   test("an order's link opens the wheel with its code filled in", async ({ page }) => {
     await mock(page);
     await page.goto("/?draw=DRAW-ORDER-0001");
