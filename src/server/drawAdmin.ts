@@ -1,3 +1,4 @@
+import { validateOrderGift } from './drawOrder';
 import { z } from 'zod';
 import type { DbClient } from './db';
 import { writeAudit } from './audit';
@@ -24,6 +25,10 @@ export async function saveDrawPrize(db: DbClient, id: string | null, raw: unknow
             const p = await tx.product.findUnique({ where: { id: v.productId }, include: { flavors: true } });
             if (!p || (v.flavorId && !p.flavors.some(f => f.id === v.flavorId && f.active)))
                 throw drawUnavailable();
+        }
+        if (v.kind === 'GIFT' && v.productId) {
+            const product = await tx.product.findUniqueOrThrow({ where: { id: v.productId } });
+            validateOrderGift([{ productId: v.productId, qty: v.qty }], [{ productId: v.productId, qty: 1 }], { [v.productId]: product });
         }
         const after = id ? await tx.drawPrize.update({ where: { id }, data: v }) : await tx.drawPrize.create({ data: v });
         await writeAudit(tx, { actor: 'ADMIN', action: 'draw.prize.save', entityType: 'DrawPrize', entityId: after.id, before, after, at: now });

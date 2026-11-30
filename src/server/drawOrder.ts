@@ -9,7 +9,8 @@ import { writeAudit } from './audit';
 import { AppError } from './errors';
 export async function findOrderCoupon(db: DbClient | Tx, code: string, wechatId: string, date: LocalDate, now: Date, orderId?: string) {
     const c = await db.drawCoupon.findUnique({ where: { code: drawCodeValue(code) } });
-    if (!c || c.voided || c.wechatIdNorm !== drawIdentity(wechatId) || now > c.expiresAt || date > localDateOf(c.expiresAt) || !(c.status === 'AVAILABLE' || (c.status === 'REDEEMED' && c.redeemedOrderId === orderId)))
+    const redeemedHere = c?.status === 'REDEEMED' && !!orderId && c.redeemedOrderId === orderId;
+    if (!c || (!redeemedHere && (c.voided || now > c.expiresAt)) || c.wechatIdNorm !== drawIdentity(wechatId) || date > localDateOf(c.expiresAt) || !(c.status === 'AVAILABLE' || (c.status === 'REDEEMED' && c.redeemedOrderId === orderId)))
         throw drawUnavailable();
     if (c.source === 'OWNER') {
         const claim = await db.drawOwnerClaim.findUnique({ where: { wechatIdNorm: c.wechatIdNorm } });
@@ -95,4 +96,13 @@ export async function restoreOrderCoupon(tx: Tx, order: {
         return;
     }
     await redeemOrderCoupon(tx, valid, order.id, now);
+}
+
+// Gifts are preorder lines; GROUP gifts must reserve complete cakes.
+export function validateOrderGift(gift: CartLine[], cart: CartLine[], products: Record<string, { saleMode?: string; batchYield?: number | null }>) {
+    if (gift.length && cart.every(l => !!l.stockLotId)) throw drawUnavailable();
+    for (const line of gift) {
+        const p = products[line.productId];
+        if (!p || (p.saleMode === 'GROUP' && (!p.batchYield || line.qty % p.batchYield !== 0))) throw drawUnavailable();
+    }
 }

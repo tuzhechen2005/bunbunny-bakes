@@ -741,7 +741,7 @@ Ledger UI helpers (`src/domain/ledger.ts`, D190): `rangeSummary(from,to,orders,m
 ## Thanksgiving draw backend (D196–D198)
 
 All draw responses are private/no-store on public endpoints. Public POSTs require JSON and
-same-origin policy; hash-IP limit 30 attempts/10 minutes. Errors follow existing envelopes;
+same-origin policy; independent hash-IP limits per 10 minutes (spin 10, lookup 60, quote 120). Errors follow existing envelopes;
 unavailable/invalid/unknown/used draw code or invalid coupon returns generic VALIDATION.
 
 | Method/path | Body / response |
@@ -749,7 +749,7 @@ unavailable/invalid/unknown/used draw code or invalid coupon returns generic VAL
 | GET `/api/draw` | `{active,endAt,prizes:[{slot,label,kind}]}`; no weights/caps/remaining |
 | POST `/api/draw/spin` | `{code,wechatId}` → `{slot,label,kind,coupon:{code,expiresAt}}` |
 | POST `/api/draw/coupons` | `{codes:string[1..20],wechatId}` → `{coupons:[{code,label,kind,thresholdCents,amountCents,productId,flavorId,qty,expiresAt,status}]}`; unmatched rows omitted |
-| POST `/api/draw/quote` | `{couponCode,wechatId,pickupDate,fulfillment,items,giftFlavorId?}` → `{subtotalCents,deliveryFeeCents,discountCents,totalCents,missingCents,pickupEndDate,gift,capacityAvailable}`; no redemption |
+| POST `/api/draw/quote` | `{couponCode,wechatId,pickupDate,fulfillment,items,giftFlavorId?}` → `{valid:true,subtotalCents,deliveryFeeCents,discountCents,totalCents,missingCents,pickupEndDate,gift,capacityAvailable}`; no redemption |
 | GET `/api/admin/draw` | `{campaign,prizes}` including settings, weights/caps/counts |
 | PATCH `/api/admin/draw` | full `{enabled,startAt,endAt,couponEndAt}` ISO timestamps → campaign |
 | POST `/api/admin/draw/prizes` | full prize fields below → prize |
@@ -781,3 +781,11 @@ Order integration:
   invalid coupon removes discount and gift, returns coupon, and writes order.coupon.remove audit.
 - Ledger range/month/day adds discountCents (paid effective orders only); totals remain net.
   Email has a separate 优惠 line; gift lines remain separate from bought food.
+
+#### Draw review round 1
+
+Availability only quotes when both couponCode and pickupDate are supplied. Its couponPreview is
+null without a quote, `{valid:true,...quoteFields}` on success, or `{valid:false,reason:ErrorCode}`
+for coupon AppErrors; invalid coupons leave normal availability/pricing intact. Rate-limit errors
+remain HTTP 429. Per-IP-hash 10-minute buckets are independent: spin 10, lookup 60, quote 120,
+availability with couponCode 120 (including requests without pickupDate).

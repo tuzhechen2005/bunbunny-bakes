@@ -1686,6 +1686,7 @@ export const copy = {
         subject: "🍞 新订单 {orderNo}｜{pickupLabel} {fulfillment}｜{total}",
         wechatLine: "微信号：{wechatId}",
         itemLine: "{name} × {qty}",
+        discountLine: "优惠：-{amount}",
         totalsLine: "小计 {subtotal}　运费 {fee}　总额 {total}",
         pickupLine: "取货：{pickupLabel}　{fulfillment}",
         noteLine: "备注：{note}",

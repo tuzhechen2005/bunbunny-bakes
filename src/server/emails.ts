@@ -91,7 +91,7 @@ async function renderNewOrder(db: DbClient, n: NotificationToRender): Promise<Re
       fee: formatCents(order.deliveryFeeCents),
       total,
     }),
-    ...(order.discountCents ? [`优惠：-${formatCents(order.discountCents)}`] : []),
+    ...(order.discountCents ? [fill(t.newOrder.discountLine, { amount: formatCents(order.discountCents) })] : []),
     fill(t.newOrder.pickupLine, { pickupLabel, fulfillment }),
     fill(t.newOrder.noteLine, { note }),
     "",

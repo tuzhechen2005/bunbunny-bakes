@@ -261,3 +261,12 @@ describe("DAILY_SUMMARY", () => {
     );
   });
 });
+
+it('discount email uses centralized copy and the stored net total', async () => {
+  const { copy } = await import('@/copy');
+  const o = await order1030004();
+  await db.order.update({where:{id:o.id},data:{discountCents:200,totalCents:o.totalCents-200}});
+  const rendered = await renderNotification(db,note('NEW_ORDER',{orderId:o.id}),NOW);
+  expect(rendered.text).toContain(copy.admin.emails.newOrder.discountLine.replace('{amount}','$2.00'));
+  expect(rendered.subject).toContain('$17.98');
+});

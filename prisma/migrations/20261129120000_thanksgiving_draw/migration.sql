@@ -120,7 +120,7 @@ ALTER TABLE "Order" ADD CHECK ("discountCents" >= 0 AND "discountCents" <= "subt
 ALTER TABLE "OrderItem" ADD CHECK (NOT "isGift" OR ("unitPriceCents" = 0 AND "lineTotalCents" = 0));
 DROP INDEX "OrderItem_line_identity";
 CREATE UNIQUE INDEX "OrderItem_line_identity" ON "OrderItem" ("orderId", "productId", COALESCE("flavorId"::text, ''), COALESCE("stockLotId"::text, ''), "isGift");
-INSERT INTO "DrawCampaign" (id,enabled,"startAt","endAt","couponEndAt") VALUES (1,CURRENT_TIMESTAMP <= '2026-12-07T05:59:59.999Z'::timestamptz, LEAST(CURRENT_TIMESTAMP,'2026-12-07T05:59:59.998Z'::timestamptz),'2026-12-07T05:59:59.999Z','2026-12-14T05:59:59.999Z');
+INSERT INTO "DrawCampaign" (id,enabled,"startAt","endAt","couponEndAt") VALUES (1,false, LEAST(CURRENT_TIMESTAMP,'2026-12-07T05:59:59.998Z'::timestamptz),'2026-12-07T05:59:59.999Z','2026-12-14T05:59:59.999Z');
 INSERT INTO "DrawPrize" (id,label,kind,"thresholdCents","amountCents",weight,cap,sort)
 VALUES (gen_random_uuid(),'满$15减$2','COUPON',1500,200,23,NULL,0),
 (gen_random_uuid(),'满$20减$3','COUPON',2000,300,22,NULL,1),
@@ -129,5 +129,5 @@ VALUES (gen_random_uuid(),'满$15减$2','COUPON',1500,200,23,NULL,0),
 (gen_random_uuid(),'满$40减$10','COUPON',4000,1000,8,40,4);
 INSERT INTO "DrawPrize" (id,label,kind,"productId",qty,"thresholdCents",weight,cap,sort,active)
 SELECT gen_random_uuid(),v.label,'GIFT',p.id,v.qty,v.threshold,v.weight,v.cap,v.sort,p.id IS NOT NULL
-FROM (VALUES ('送奶酥红豆包×1','奶酥红豆包',1,0,8,40,5),('送焦糖布蕾×1','焦糖布蕾',1,0,6,25,6),('大奖 整只巴斯克','巴斯克',6,2000,1,2,7)) AS v(label,name,qty,threshold,weight,cap,sort)
-LEFT JOIN LATERAL (SELECT id FROM "Product" WHERE name=v.name OR (v.name='巴斯克' AND name LIKE '%巴斯克%') ORDER BY "sortOrder",id LIMIT 1) p ON true;
+FROM (VALUES ('送奶酥红豆包×1','奶酥红豆包',1,0,8,40,5),('送焦糖布蕾×1','焦糖布蕾',1,0,6,25,6),('大奖 整只巴斯克','巴斯克蛋糕',6,2000,1,2,7)) AS v(label,name,qty,threshold,weight,cap,sort)
+LEFT JOIN LATERAL (SELECT id FROM "Product" WHERE name=v.name ORDER BY "sortOrder",id LIMIT 1) p ON true;

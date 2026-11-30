@@ -373,7 +373,7 @@ Production progress includes converted-lot reservations consistently with capaci
 ### D196 — Thanksgiving draw (owner 11/29)
 
 Server-selected, every valid spin wins. Campaign enabled/start/end are configurable; release
-migration starts it immediately, ending 2026-12-06 23:59:59.999 America/Chicago. Eight seeded
+migration leaves it disabled for owner prize review, ending 2026-12-06 23:59:59.999 America/Chicago. Eight seeded
 slots: coupons 15/2 w23, 20/3 w22, 25/4 w18, 30/6 w14, 40/10 w8 cap40; red-bean bun ×1
 w8 cap40; brulee ×1 w6 cap25; whole Basque ×6 w1 cap2, subtotal threshold $20. Gift products
 resolve by name; missing products leave those prizes inactive. Active wheel slots are ordered
@@ -402,8 +402,8 @@ redeemed order prices are never silently rewritten.
 
 ### D198 — Codes and identity (owner 11/29)
 
-No accounts. Owner batches and first CONFIRMED-or-later transition during enabled campaign
-issue random draw codes; order-created CONFIRMED orders also qualify. Unique orderId guarantees
+No accounts. Owner batches and adminChangeStatus moving to CONFIRMED during an active campaign
+issue random draw codes; creation, corrections and later statuses do not qualify. Unique orderId guarantees
 one issuance/order. Tokens have 16 random hex characters (64 bits), stored plaintext; batch
 API returns tokens once, list API omits tokens. Order-earned token is exposed only through
 existing secret order viewToken. Spin binds coupon to trimmed/lowercase WeChat ID. Coupon
@@ -413,3 +413,14 @@ codes share VALIDATION. One owner-source coupon identity claim persists for the 
 cancelling permits reuse of that same coupon, never a different owner-source coupon. Order-source
 coupons have no identity redemption limit. Conditional redemption plus identity advisory lock
 prevents cross-day double redemption. All admin writes audit; random tokens are omitted from audits.
+
+### Thanksgiving review round 1 — owner 11/29
+
+Only adminChangeStatus entering CONFIRMED during an active campaign issues an order code.
+Creation, correction and later statuses do not. Cancellation/rejection permanently retires unused
+order codes and voids AVAILABLE wins with AuditLog; restoring does not revive rewards. Retired
+codes use usedAt and a draw.code.revoke audit to distinguish them from spins. Already redeemed
+benefits survive wall-clock expiry/void flags on edits, but identity, pickup end and threshold
+still apply. Non-occupying orders retain coupon/discount/gift snapshots until restore revalidation.
+GROUP gifts must be whole cakes; gift redemption requires paid preorder food, not a stock-only
+cart. Seed Basque resolves exact name 巴斯克蛋糕 only. Metadata edits do not recheck gift capacity.

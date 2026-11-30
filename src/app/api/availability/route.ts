@@ -1,5 +1,9 @@
+import { AppError } from '@/server/errors';
+import { rateLimitDraw } from '@/server/draw';
+import { hashIp } from '@/server/tokens';
+import { clientIp } from '@/server/http';
 import { quoteDrawCoupon } from '@/server/drawQuote';
-// POST /api/availability (API_SPEC §2). Display only: reads, never locks or writes.
+// POST /api/availability (API_SPEC §2). Display only, apart from abuse-rate accounting.
 
 import { currentLinePrice, validateFlavors } from "@/server/flavorPricing";
 import { connection, NextResponse } from "next/server";
@@ -14,7 +18,7 @@ import { mergeLines } from "@/server/orders";
 import { parseJsonBody } from "@/server/session";
 
 const Body = z.object({
-  couponCode:z.string().min(8).max(80).optional(),
+  couponCode:z.string().max(80).optional(),
   wechatId:z.string().max(80).optional(),
   pickupDate:z.string().optional(),
   giftFlavorId:z.uuid().nullish(),
@@ -39,15 +43,28 @@ export async function POST(request: Request): Promise<Response> {
     await connection();
     const now = new Date();
     const cart = mergeLines(body.items);
-    const couponPreview = body.couponCode ? await quoteDrawCoupon(prisma,body,now) : null;
-    const input = await loadAvailabilityInput(prisma, { cart: [...cart,...(couponPreview?.gift ?? [])], fulfillment: body.fulfillment, now });
+    let couponPreview: Awaited<ReturnType<typeof quoteDrawCoupon>> | { valid: false; reason: string } | null = null;
+    if (body.couponCode !== undefined) {
+      const secret = process.env.IP_HASH_SECRET;
+      if (!secret) throw new Error('Missing IP hash configuration');
+      await rateLimitDraw(prisma, hashIp(clientIp(request), secret), now, 'availability');
+      if (body.pickupDate) {
+        try { couponPreview = await quoteDrawCoupon(prisma, body, now); }
+        catch (e) {
+          if (!(e instanceof AppError)) throw e;
+          couponPreview = { valid: false, reason: e.code };
+        }
+      }
+    }
+    const validPreview = couponPreview?.valid ? couponPreview : null;
+    const input = await loadAvailabilityInput(prisma, { cart: [...cart,...(validPreview?.gift ?? [])], fulfillment: body.fulfillment, now });
     const result = listAvailability(input);
     // Gifts affect date capacity, not the paid cart's purchase limit. Never suggest
     // removing/splitting a server-owned gift through the ordinary cart hints.
-    if (couponPreview) {
+    if (validPreview) {
       result.cartProblems = cartProblems(cart, input.products, input.maxQtyPerItem);
-      result.dates = result.dates.filter(d => d.date <= couponPreview.pickupEndDate);
-      if (couponPreview.gift.length) for (const d of result.dates) delete d.hints;
+      result.dates = result.dates.filter(d => d.date <= validPreview.pickupEndDate);
+      if (validPreview.gift.length) for (const d of result.dates) delete d.hints;
     }
 
     // Unknown and archived products are not priced; cartProblems already reports them.
@@ -86,8 +103,8 @@ export async function POST(request: Request): Promise<Response> {
       pricing: {
         subtotalCents: pricing.subtotalCents,
         deliveryFeeCents: pricing.deliveryFeeCents,
-        discountCents: couponPreview?.discountCents ?? 0,
-        totalCents: couponPreview?.totalCents ?? pricing.totalCents,
+        discountCents: validPreview?.discountCents ?? 0,
+        totalCents: validPreview?.totalCents ?? pricing.totalCents,
         freeDeliveryGapCents: pricing.freeDeliveryGapCents,
       },
       cartProblems: result.cartProblems,

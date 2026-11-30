@@ -6,7 +6,7 @@ import { checkDay } from '@/domain/capacity';
 import { mergeCartLines } from '@/domain/cart';
 import { loadDayContext, loadProductMap, loadSettings } from './day';
 import { currentLinePrice, validateFlavors } from './flavorPricing';
-import { couponGift, findOrderCoupon } from './drawOrder';
+import { couponGift, findOrderCoupon, validateOrderGift } from './drawOrder';
 import { drawUnavailable, drawWechatSchema } from './draw';
 import type { DbClient } from './db';
 export const drawQuoteSchema = z.object({ couponCode: z.string().min(8).max(80), wechatId: drawWechatSchema, pickupDate: z.string().refine(isLocalDate), giftFlavorId: z.uuid().nullish(), fulfillment: z.enum(['PICKUP', 'DELIVERY']), items: z.array(z.object({ productId: z.uuid(), flavorId: z.uuid().nullish(), stockLotId: z.uuid().nullish(), qty: z.number().int().min(1).max(999) })).min(1).max(30) });
@@ -27,8 +27,9 @@ export async function quoteDrawCoupon(db: DbClient, raw: unknown, now: Date) {
         if (gift.some(l => !products[l.productId] || products[l.productId].status !== 'ACTIVE'))
             throw drawUnavailable();
         validateFlavors(gift, products);
+        validateOrderGift(gift, cart, products);
         const day = await loadDayContext(tx, v.pickupDate, settings, products);
         const full = checkDay({ date: v.pickupDate, existing: day.orders, candidate: { items: [...cart, ...gift], fulfillment: v.fulfillment }, products, limits: day.limits }).violations.length > 0;
-        return { ...result, pickupEndDate: localDateOf(coupon.expiresAt), subtotalCents: pricing.subtotalCents, deliveryFeeCents: pricing.deliveryFeeCents, gift, capacityAvailable: !full };
+        return { valid: true as const, ...result, pickupEndDate: localDateOf(coupon.expiresAt), subtotalCents: pricing.subtotalCents, deliveryFeeCents: pricing.deliveryFeeCents, gift, capacityAvailable: !full };
     }, { isolationLevel: 'RepeatableRead' });
 }

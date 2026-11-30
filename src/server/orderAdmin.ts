@@ -1,4 +1,4 @@
-import { issueOrderDrawCode } from './draw';
+import { issueOrderDrawCode, revokeOrderDrawRewards } from './draw';
 import { findOrderCoupon, orderCouponPricing, returnOrderCoupon, removeOrderCoupon, restoreOrderCoupon } from './drawOrder';
 import { validateStock, validateGroupChoices } from "./groupStock";
 import { syncOrderCoins } from "./economy";
@@ -310,6 +310,7 @@ export async function customerCancel(
     }
 
     await returnOrderCoupon(tx,order,now);
+    await revokeOrderDrawRewards(tx, order.id, 'CUSTOMER', now);
     await tx.order.update({
       where: { id: order.id },
       data: { status: "CANCELLED", cancelledAt: now, cancelledBy: "CUSTOMER", updatedAt: nextUpdatedAt(order.updatedAt, now) },
@@ -369,8 +370,11 @@ export async function adminChangeStatus(
       },
       select: summarySelect,
     });
-    if (["CANCELLED","REJECTED"].includes(data.to)) await returnOrderCoupon(tx,order,now);
-    if (["CONFIRMED","BAKING","READY","COMPLETED"].includes(data.to)) await issueOrderDrawCode(tx,order.id,now);
+    if (["CANCELLED","REJECTED"].includes(data.to)) {
+      await returnOrderCoupon(tx,order,now);
+      await revokeOrderDrawRewards(tx, order.id, 'ADMIN', now);
+    }
+    if (data.to === "CONFIRMED") await issueOrderDrawCode(tx,order.id,now);
     await syncOrderCoins(tx, order, data.to, now);
     await writeAudit(tx, {
       actor: "ADMIN",
@@ -435,8 +439,11 @@ export async function adminCorrectStatus(
     }
 
     const updated = await tx.order.update({ where: { id: order.id }, data: data2, select: summarySelect });
-    if (["CANCELLED","REJECTED"].includes(data.to)) await returnOrderCoupon(tx,order,now);
-    if (["CONFIRMED","BAKING","READY","COMPLETED"].includes(data.to)) await issueOrderDrawCode(tx,order.id,now);
+    if (["CANCELLED","REJECTED"].includes(data.to)) {
+      await returnOrderCoupon(tx,order,now);
+      await revokeOrderDrawRewards(tx, order.id, 'ADMIN', now);
+    }
+
     await syncOrderCoins(tx, order, data.to, now);
     await writeAudit(tx, {
       actor: "ADMIN",
@@ -624,9 +631,9 @@ export async function adminEditOrder(
 
     // Revalidate against the actual edited snapshot subtotal; never price a gift as paid food.
     let couponId = order.couponId;
-    let discountCents = 0;
+    let discountCents = order.discountCents;
     let gift = order.items.filter(i=>i.isGift);
-    if (couponId) {
+    if (couponId && isOccupying(order.status)) {
       const coupon = await tx.drawCoupon.findUnique({where:{id:couponId}});
       let valid = false;
       try {
@@ -640,11 +647,12 @@ export async function adminEditOrder(
       if (!valid) {
         await removeOrderCoupon(tx,order,now);
         couponId = null;
+        discountCents = 0;
         gift = [];
       }
     }
     totals.totalCents = totals.subtotalCents - discountCents + totals.deliveryFeeCents;
-    if (isOccupying(order.status) && gift.length) {
+    if (isOccupying(order.status) && gift.length && (quantitiesChanged || dateChanged || fulfillmentChanged)) {
       violations = await violationsFor(tx,order.id,newDate,{items:[...newCart,...gift],fulfillment:newFulfillment},products);
       if (violations.length && !data.override) throw new AppError('OVER_LIMIT',{extra:{violations}});
     }
