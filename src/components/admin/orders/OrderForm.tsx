@@ -12,6 +12,7 @@ import { dayLabel } from "@/domain/dates";
 import { formatCents } from "@/domain/pricing";
 import type { Fulfillment } from "@/domain/types";
 import { adminApi } from "@/lib/adminApi";
+import { uuidV4 } from "@/lib/api";
 import {
   buildCreatePayload,
   buildEditPayload,
@@ -164,10 +165,17 @@ export function OrderForm({ data, order }: OrderFormProps) {
 
   const baseline = initial;
   const stamp = order?.updatedAt ?? "";
-  const [qty, setQty] = useState<Record<string, number>>(() =>
-    Object.fromEntries(initial.items.map((l) => [formLineKey(l), l.qty])),
-  );
-  const [pickupDate, setPickupDate] = useState<string>(initial.pickupDate);
+  // D200: a phone order can span several pickup days (create only): one tab per day, each with its own lines and date.
+  const [days, setDays] = useState<{ qty: Record<string, number>; date: string }[]>(() => [
+    { qty: Object.fromEntries(initial.items.map((l) => [formLineKey(l), l.qty])), date: initial.pickupDate },
+  ]);
+  const [active, setActive] = useState(0);
+  const qty = days[active].qty;
+  const pickupDate = days[active].date;
+  const setQty = (fn: (q: Record<string, number>) => Record<string, number>) =>
+    setDays((ds) => ds.map((d, i) => (i === active ? { ...d, qty: fn(d.qty) } : d)));
+  const setPickupDate = (date: string) => setDays((ds) => ds.map((d, i) => (i === active ? { ...d, date } : d)));
+  const multi = days.length > 1;
   const [fulfillment, setFulfillment] = useState<Fulfillment>(initial.fulfillment);
   const [wechatId, setWechatId] = useState(initial.wechatId);
   const [note, setNote] = useState(initial.note);
@@ -182,6 +190,11 @@ export function OrderForm({ data, order }: OrderFormProps) {
   const [created, setCreated] = useState<Created | null>(null);
   const [copied, setCopied] = useState(false);
   const submittingRef = useRef(false);
+  /** D200: one key per multi-day phone order, so a double tap or a retry never makes two. */
+  const groupKey = useRef("");
+  useEffect(() => {
+    groupKey.current = "";
+  }, [days, fulfillment, wechatId, note]);
 
   const values: FormValues = {
     items: rows.filter((r) => qty[r.key] !== undefined).map((r) => ({ ...r.line, qty: qty[r.key] })),
@@ -190,7 +203,10 @@ export function OrderForm({ data, order }: OrderFormProps) {
     wechatId,
     note,
   };
-  const est = estimate(values.items, prices, fulfillment, data.fees);
+  const linesOf = (q: Record<string, number>) => rows.filter((r) => q[r.key] !== undefined).map((r) => ({ ...r.line, qty: q[r.key] }));
+  const est = days
+    .map((d) => estimate(linesOf(d.qty), prices, fulfillment, data.fees))
+    .reduce((a, b) => ({ subtotalCents: a.subtotalCents + b.subtotalCents, deliveryFeeCents: a.deliveryFeeCents + b.deliveryFeeCents, totalCents: a.totalCents + b.totalCents }));
   const itemCount = values.items.filter((l) => l.qty > 0).length;
 
   /** Any edit makes the listed violations stale: close the panel so 仍然保存 cannot override them. */
@@ -232,6 +248,10 @@ export function OrderForm({ data, order }: OrderFormProps) {
       setReasonError(t.overReasonRequired);
       return;
     }
+    if (!override && multi) {
+      if (days.some((d) => !d.date || !linesOf(d.qty).some((l) => l.qty > 0))) return setFieldError(t.multiNeedAll);
+      if (new Set(days.map((d) => d.date)).size !== days.length) return setFieldError(t.multiSameDate);
+    }
     if (!override) {
       if (itemCount === 0) return setFieldError(t.pickItems);
       if (!pickupDate) return setFieldError(t.pickDate);
@@ -256,7 +276,19 @@ export function OrderForm({ data, order }: OrderFormProps) {
     } else {
       result = await adminApi<{ id: string; orderNo: string; viewUrl: string }>("/api/admin/orders", {
         method: "POST",
-        body: buildCreatePayload(values, ov),
+        body: multi
+          ? {
+              fulfillment,
+              wechatId: wechatId.trim(),
+              note: note.trim(),
+              idempotencyKey: (groupKey.current ||= uuidV4()),
+              parts: days.map((d) => ({
+                pickupDate: d.date,
+                items: buildCreatePayload({ ...values, items: linesOf(d.qty) }).items,
+                ...(ov ? { override: true as const, reason: ov.reason.trim() } : {}),
+              })),
+            }
+          : buildCreatePayload(values, ov),
       });
     }
     submittingRef.current = false;
@@ -352,7 +384,56 @@ export function OrderForm({ data, order }: OrderFormProps) {
 
   return (
     <form onSubmit={onSubmit} className="flex flex-col gap-4" noValidate data-testid="order-form">
-      <AdminCard title={t.itemsTitle}>
+      {editing ? null : (
+        <div className="flex flex-col gap-2" data-testid="day-tabs">
+          <div className="flex flex-wrap gap-2" role="tablist">
+            {days.map((d, i) => (
+              <button
+                key={i}
+                type="button"
+                role="tab"
+                aria-selected={i === active}
+                className={`min-h-11 rounded-full border px-4 text-sm font-medium ${i === active ? "border-accent bg-accent text-accent-ink" : "border-line bg-card"}`}
+                onClick={() => setActive(i)}
+                data-testid="day-tab"
+              >
+                {fill(t.dayTab, { n: i + 1 })}
+                {d.date ? ` · ${safeDay(d.date)}` : ""}
+              </button>
+            ))}
+            {days.length < 4 ? (
+              <button
+                type="button"
+                className="min-h-11 rounded-full border border-dashed border-accent px-4 text-sm font-medium text-accent"
+                onClick={() => {
+                  closeOverride();
+                  setDays((ds) => [...ds, { qty: {}, date: "" }]);
+                  setActive(days.length);
+                }}
+                data-testid="add-day"
+              >
+                {t.addDay}
+              </button>
+            ) : null}
+            {multi ? (
+              <button
+                type="button"
+                className="min-h-11 px-2 text-sm text-muted underline"
+                onClick={() => {
+                  closeOverride();
+                  setDays((ds) => ds.filter((_, i) => i !== active));
+                  setActive(0);
+                }}
+                data-testid="remove-day"
+              >
+                {t.removeDay}
+              </button>
+            ) : null}
+          </div>
+          {multi ? <p className="text-sm text-muted">{t.multiHint}</p> : null}
+        </div>
+      )}
+      <AdminCard title={multi ? `${t.itemsTitle} · ${fill(t.dayTab, { n: active + 1 })}` : t.itemsTitle}>
         <ul className="flex flex-col divide-y divide-line">
           {rows.map(({ key, name, product: p }) => {
             const q = qty[key] ?? 0;

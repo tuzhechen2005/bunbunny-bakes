@@ -201,6 +201,30 @@ export function OrderPage() {
   const finished = order?.statusKind === "COMPLETED" || order?.statusKind === "CANCELLED";
   const showCancel = !!order && (order.canCancel || !finished);
   const showFee = !!order && (order.fulfillment === "DELIVERY" || order.deliveryFeeCents > 0);
+  const parts = order?.parts && order.parts.length > 1 ? order.parts : null;
+  const onCancelled = () => {
+    setJustCancelled(true);
+    staleAfterCancel.current = true;
+    reload();
+  };
+  const itemRows = (items: OrderViewData["items"]) =>
+    items.map((item, i) => (
+      <li key={i} className="flex items-baseline justify-between gap-3 text-[14.5px] leading-8">
+        <span className="min-w-0 break-words text-c-grey">
+          {fill(t.itemLine, { name: item.flavorName ? `${item.name}${copy.customer.home.flavorJoin}${item.flavorName}` : item.name, qty: item.qty })}
+          {item.poolStatus ? (
+            <small className={`ml-2 text-xs font-semibold ${item.willBake ? "text-c-ink" : item.poolStatus === "FAILED" ? "text-c-red" : ""}`} data-testid="order-pool">
+              {item.willBake ? copy.customer.group.orderFormed : item.poolStatus === "FAILED" ? copy.customer.group.orderFailed : copy.customer.group.orderOpen}
+            </small>
+          ) : item.isGift ? (
+            <small className="ml-2 text-xs font-semibold text-c-red">{copy.customer.thanksgiving.giftLine}</small>
+          ) : item.stock ? (
+            <small className="ml-2 text-xs font-semibold">{copy.customer.group.stockTag}</small>
+          ) : null}
+        </span>
+        <span className="shrink-0 font-num font-bold tabular-nums">{formatCents(item.lineTotalCents)}</span>
+      </li>
+    ));
   const seq = isNew && !reduced ? (stamped ? "show" : "hide") : undefined;
 
   return (
@@ -220,7 +244,7 @@ export function OrderPage() {
           </p>
         )}
 
-        <OrderStage order={order} token={token} preBag={preBag} fresh={isNew} shakeRef={columnRef} onImpact={onImpact} />
+        <OrderStage order={order && parts ? { ...order, items: parts.flatMap((p) => p.items) } : order} token={token} preBag={preBag} fresh={isNew} shakeRef={columnRef} onImpact={onImpact} />
 
         {order && (
           <>
@@ -244,7 +268,7 @@ export function OrderPage() {
               style={rest(1)}
               className="m-0 mt-4 break-words text-center text-[17px] leading-normal font-bold tracking-normal"
             >
-              {order.statusText}
+              {parts ? fill(t.multiTitle, { n: parts.length }) : order.statusText}
             </h1>
 
             <section data-testid="order-card" data-rest="" style={rest(2)} className="mt-6 rounded-[24px] bg-c-paper p-5">
@@ -257,35 +281,55 @@ export function OrderPage() {
                   {order.orderNo}
                 </span>
                 <b className="ml-auto shrink-0 text-right text-base leading-tight font-bold">
-                  <span>{order.pickupDateLabel}</span>
-                  <span aria-hidden="true"> · </span>
+                  {parts ? null : (
+                    <>
+                      <span>{order.pickupDateLabel}</span>
+                      <span aria-hidden="true"> · </span>
+                    </>
+                  )}
                   <span>{order.fulfillment === "DELIVERY" ? t.delivery : t.pickup}</span>
                 </b>
               </div>
               {order.fulfillment === "PICKUP" && order.pickupNote && (
                 <p className="mb-2 break-words text-[13px] leading-normal text-c-grey">{order.pickupNote}</p>
               )}
-              <ul className="m-0 list-none p-0">
-                {order.items.map((item, i) => (
-                  <li key={i} className="flex items-baseline justify-between gap-3 text-[14.5px] leading-8">
-                    <span className="min-w-0 break-words text-c-grey">
-                      {fill(t.itemLine, { name: item.flavorName ? `${item.name}${copy.customer.home.flavorJoin}${item.flavorName}` : item.name, qty: item.qty })}
-                      {item.poolStatus ? (
-                        <small className={`ml-2 text-xs font-semibold ${item.willBake ? "text-c-ink" : item.poolStatus === "FAILED" ? "text-c-red" : ""}`} data-testid="order-pool">
-                          {item.willBake ? copy.customer.group.orderFormed : item.poolStatus === "FAILED" ? copy.customer.group.orderFailed : copy.customer.group.orderOpen}
-                        </small>
-                      ) : item.isGift ? (
-                        <small className="ml-2 text-xs font-semibold text-c-red">{copy.customer.thanksgiving.giftLine}</small>
-                      ) : item.stock ? (
-                        <small className="ml-2 text-xs font-semibold">{copy.customer.group.stockTag}</small>
-                      ) : null}
-                    </span>
-                    <span className="shrink-0 font-num font-bold tabular-nums">{formatCents(item.lineTotalCents)}</span>
-                  </li>
-                ))}
-              </ul>
+              {parts ? (
+                parts.map((p) => (
+                  <div key={p.pickupDate} className="border-b border-dashed border-c-line py-2 last:border-b-0" data-testid="order-part">
+                    <p className="flex flex-wrap items-baseline justify-between gap-x-3 text-[15px] leading-8 font-bold">
+                      <span>{p.pickupDateLabel}</span>
+                      <span className={`text-[13px] ${p.statusKind === "CANCELLED" ? "text-c-grey line-through" : "text-c-ink"}`} data-testid="order-part-status">
+                        {p.statusText}
+                      </span>
+                    </p>
+                    <ul className={`m-0 list-none p-0 ${p.statusKind === "CANCELLED" ? "opacity-50" : ""}`}>{itemRows(p.items)}</ul>
+                    {p.deliveryFeeCents > 0 ? (
+                      <div className="flex items-baseline justify-between text-[14.5px] leading-8">
+                        <span className="text-c-grey">{t.deliveryFee}</span>
+                        <span className="font-num font-bold tabular-nums">{formatCents(p.deliveryFeeCents)}</span>
+                      </div>
+                    ) : null}
+                    {p.canCancel ? (
+                      <div className="flex justify-end">
+                        <CancelSection
+                          token={token}
+                          canCancel
+                          cancelDeadlineLabel={null}
+                          pickupDate={p.pickupDate}
+                          label={t.partCancel}
+                          confirmTitle={fill(t.partCancelTitle, { day: p.pickupDateLabel })}
+                          onCancelled={onCancelled}
+                          onRefused={reload}
+                        />
+                      </div>
+                    ) : null}
+                  </div>
+                ))
+              ) : (
+                <ul className="m-0 list-none p-0">{itemRows(order.items)}</ul>
+              )}
               <div className="my-2 border-t border-dashed border-c-line" />
-              {showFee && (
+              {showFee && !parts && (
                 <div className="flex items-baseline justify-between text-[14.5px] leading-8">
                   <span className="text-c-grey">{t.deliveryFee}</span>
                   <span className="font-num font-bold tabular-nums">{formatCents(order.deliveryFeeCents)}</span>
@@ -345,12 +389,9 @@ export function OrderPage() {
                 <CancelSection
                   token={token}
                   canCancel={order.canCancel}
-                  cancelDeadlineLabel={order.cancelDeadlineLabel}
-                  onCancelled={() => {
-                    setJustCancelled(true);
-                    staleAfterCancel.current = true;
-                    reload();
-                  }}
+                  cancelDeadlineLabel={parts ? null : order.cancelDeadlineLabel}
+                  label={parts ? t.cancelAll : undefined}
+                  onCancelled={onCancelled}
                   onRefused={reload}
                 />
               </div>

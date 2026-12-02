@@ -37,6 +37,8 @@ export type OrderViewData = {
   canCancel: boolean;
   cancelDeadlineLabel: string | null;
   note: string | null;
+  /** D200: a multi-day order — one part per pickup day, each with its own status; the totals above are the sum. */
+  parts?: (Omit<OrderViewData, "parts" | "drawCode" | "drawUsed"> & { cutoffAt: string })[];
 };
 
 /** Replaces each {key} in a copy.ts template. */

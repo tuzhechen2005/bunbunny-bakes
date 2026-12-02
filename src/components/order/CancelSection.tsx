@@ -15,6 +15,10 @@ type Props = {
   onCancelled: () => void;
   /** Called after a refused cancel (409) so the page picks up the current state. */
   onRefused: () => void;
+  /** D200: cancel only this day of a multi-day order (compact link, its own question). */
+  pickupDate?: string;
+  label?: string;
+  confirmTitle?: string;
 };
 
 /** Message for a refused cancel. Falls back to order-page wording, never the checkout wording. */
@@ -30,7 +34,7 @@ async function errorMessage(response: Response): Promise<string> {
   return t.cancelFailed;
 }
 
-export function CancelSection({ token, canCancel, cancelDeadlineLabel, onCancelled, onRefused }: Props) {
+export function CancelSection({ token, canCancel, cancelDeadlineLabel, onCancelled, onRefused, pickupDate, label, confirmTitle }: Props) {
   const [sheetOpen, setSheetOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -53,7 +57,7 @@ export function CancelSection({ token, canCancel, cancelDeadlineLabel, onCancell
       const response = await fetch(`/api/o/${encodeURIComponent(token)}/cancel`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: "{}",
+        body: JSON.stringify(pickupDate ? { pickupDate } : {}),
         cache: "no-store",
       });
       if (response.ok) {
@@ -91,7 +95,7 @@ export function CancelSection({ token, canCancel, cancelDeadlineLabel, onCancell
         }}
         className={`min-h-11 px-4 text-[13px] font-semibold text-c-ink underline underline-offset-[3px] ${focusRing}`}
       >
-        {t.cancelOrder}
+        {label ?? t.cancelOrder}
       </button>
 
       {sheetOpen && (
@@ -105,7 +109,7 @@ export function CancelSection({ token, canCancel, cancelDeadlineLabel, onCancell
           panelTestId="cancel-sheet"
         >
           <p id="cancel-sheet-title" className="mb-5 text-center font-display text-lg">
-            {t.cancelConfirmTitle}
+            {confirmTitle ?? t.cancelConfirmTitle}
           </p>
           <div className="flex flex-col gap-3">
             <button

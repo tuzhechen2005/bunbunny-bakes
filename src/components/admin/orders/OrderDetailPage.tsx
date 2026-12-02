@@ -291,6 +291,28 @@ export function OrderDetailPage({ id }: Readonly<{ id: string }>) {
           </div>
         </AdminCard>
 
+        {order.group ? (
+          <AdminCard title={t.sectionGroup}>
+            <ul className="space-y-1" data-testid="admin-group">
+              {order.group.parts
+                .filter((p) => p.id !== order.id)
+                .map((p) => (
+                  <li key={p.id}>
+                    <Link href={`/admin/orders/${p.id}`} className="flex min-h-11 items-center justify-between gap-2">
+                      <span className="font-semibold">{p.orderNo}</span>
+                      <StatusChip status={p.status} fulfillment={order.fulfillment} />
+                      <span>{money(p.totalCents)}</span>
+                    </Link>
+                  </li>
+                ))}
+            </ul>
+            <p className="mt-3 flex justify-between border-t border-line pt-3 text-base font-semibold">
+              <span>{t.groupTotal}</span>
+              <span data-testid="admin-group-total">{money(order.group.totalCents)}</span>
+            </p>
+          </AdminCard>
+        ) : null}
+
         <AdminCard title={t.sectionPayment}>
           <label className="flex min-h-11 items-center gap-3 text-base">
             <input

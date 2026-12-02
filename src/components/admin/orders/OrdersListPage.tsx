@@ -34,6 +34,8 @@ interface Filters {
   paid: string;
   productId: string;
   q: string;
+  /** D200: the parts of one multi-day order. */
+  groupId: string;
 }
 
 function readFilters(sp: URLSearchParams): Filters {
@@ -45,6 +47,7 @@ function readFilters(sp: URLSearchParams): Filters {
     paid: sp.get("paid") ?? "",
     productId: sp.get("productId") ?? "",
     q: sp.get("q") ?? "",
+    groupId: sp.get("groupId") ?? "",
   };
 }
 
@@ -57,6 +60,7 @@ function toQuery(f: Filters, cursor?: string | null): string {
   if (f.paid) p.set("paid", f.paid);
   if (f.productId) p.set("productId", f.productId);
   if (f.q) p.set("q", f.q);
+  if (f.groupId) p.set("groupId", f.groupId);
   if (cursor) p.set("cursor", cursor);
   return p.toString();
 }
@@ -172,9 +176,9 @@ export function OrdersListPage() {
   const tomorrowOn = !!tomorrow && filters.date === tomorrow;
   const doneUnpaidOn = sameSet(filters.status, ["COMPLETED"]) && filters.paid === "false";
   const hasFilters = !!(
-    filters.date || filters.from || filters.status.length || filters.fulfillment || filters.paid || filters.productId || filters.q
+    filters.date || filters.from || filters.status.length || filters.fulfillment || filters.paid || filters.productId || filters.q || filters.groupId
   );
-  const empty: Filters = { date: "", from: "", status: [], fulfillment: "", paid: "", productId: "", q: "" };
+  const empty: Filters = { date: "", from: "", status: [], fulfillment: "", paid: "", productId: "", q: "", groupId: "" };
 
   return (
     <>
@@ -353,6 +357,11 @@ export function OrdersListPage() {
                 <span className="min-w-0 flex-1 break-all text-base">{o.wechatId}</span>
                 <CopyButton text={o.wechatId} label={t.copyWechat} />
               </div>
+              {o.group ? (
+                <Link href={`/admin/orders?groupId=${o.group.id}`} className="mt-1 block text-sm font-semibold text-accent" data-testid="order-group">
+                  {fill(t.groupLine, { n: o.group.size, nos: o.group.partNos.join(" + "), total: money(o.group.totalCents) })}
+                </Link>
+              ) : null}
               <p className="mt-1 text-base">{o.itemsSummary}</p>
               <p className="mt-1 text-sm text-muted">
                 {money(o.totalCents)} · {o.fulfillment === "DELIVERY" ? t.delivery : t.pickup}
