@@ -114,8 +114,17 @@ function renderSingleNewOrder(order: Awaited<ReturnType<typeof loadOrder>>): Ren
 
 async function renderCancelled(db: DbClient, n: NotificationToRender): Promise<RenderedEmail> {
   const order = await loadOrder(db, n);
-  const pickupLabel = dayLabel(fromDbDate(order.pickupDate));
-  const text = [...itemLines(order.items), "", t.cancelled.released].join("\n");
+  const orderIds = payloadObject(n).orderIds;
+  const parts = Array.isArray(orderIds) && orderIds.every(id => typeof id === 'string')
+    ? await db.order.findMany({ where: { id: { in: orderIds }, groupId: order.groupId },
+      include: { items: { orderBy: [{ product: { sortOrder: 'asc' } }, { nameSnapshot: 'asc' }, { id: 'asc' }] } },
+      orderBy: [{ pickupDate: 'asc' }, { seq: 'asc' }] })
+    : [order];
+  const pickupLabel = parts.map(p => dayLabel(fromDbDate(p.pickupDate))).join(' / ');
+  const lines = parts.length > 1
+    ? parts.flatMap(p => [dayLabel(fromDbDate(p.pickupDate)), ...itemLines(p.items), ''])
+    : itemLines(order.items);
+  const text = [...lines, "", t.cancelled.released].join("\n");
   return {
     subject: fill(t.cancelled.subject, {
       orderNo: order.orderNo,

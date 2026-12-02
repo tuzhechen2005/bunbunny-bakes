@@ -198,3 +198,82 @@ it('per-part edits keep dates distinct so cancel-by-date remains unambiguous', a
   await expect(adminEditOrder(db, { orderId: first.id, pickupDate: '2026-12-10', expectedUpdatedAt: first.updatedAt.toISOString() }, now)).rejects.toMatchObject({ code: 'VALIDATION' });
   expect((await db.order.findUniqueOrThrow({ where: { id: first.id } })).pickupDate).toEqual(first.pickupDate);
 });
+
+import { adminCorrectStatus } from '@/server/orderAdmin';
+import { vi } from 'vitest';
+it.each(['CANCELLED', 'REJECTED'] as const)('payment on a %s part affects only that part, even with no live siblings', async status => {
+  const result = await createCustomerOrder(db, input(), now);
+  const rows = await db.order.findMany({ orderBy: { pickupDate: 'asc' } });
+  await adminSetPayment(db, { orderId: rows[0].id, paid: true, method: 'CASH', expectedUpdatedAt: rows[0].updatedAt.toISOString() }, now);
+  await db.order.update({ where: { id: result.id }, data: { status } });
+  let clicked = await db.order.findUniqueOrThrow({ where: { id: result.id } });
+  expect(await adminSetPayment(db, { orderId: clicked.id, paid: false, expectedUpdatedAt: clicked.updatedAt.toISOString() }, now)).toMatchObject({ paid: false, paidMethod: null });
+  expect(await db.order.findUniqueOrThrow({ where: { id: rows[1].id } })).toMatchObject({ paid: true, paidMethod: 'CASH' });
+  await db.order.updateMany({ data: { status } });
+  clicked = await db.order.findUniqueOrThrow({ where: { id: result.id } });
+  expect(await adminSetPayment(db, { orderId: clicked.id, paid: true, method: 'CASH', expectedUpdatedAt: clicked.updatedAt.toISOString() }, now)).toMatchObject({ paid: true });
+  expect(await db.auditLog.count({ where: { entityId: clicked.id, action: 'order.paid' } })).toBe(3);
+});
+it('audits payment fields copied when restoring a cancelled group part', async () => {
+  const result = await createCustomerOrder(db, input(), now);
+  await customerCancel(db, { viewToken: result.viewToken, pickupDate: '2026-12-08' }, now);
+  const sibling = await db.order.findFirstOrThrow({ where: { status: 'NEW' } });
+  await adminSetPayment(db, { orderId: sibling.id, paid: true, method: 'CASH', expectedUpdatedAt: sibling.updatedAt.toISOString() }, now);
+  const cancelled = await db.order.findUniqueOrThrow({ where: { id: result.id } });
+  await adminCorrectStatus(db, { orderId: cancelled.id, to: 'NEW', reason: 'restore part', expectedUpdatedAt: cancelled.updatedAt.toISOString() }, now);
+  const audit = await db.auditLog.findFirstOrThrow({ where: { entityId: cancelled.id, action: 'order.status_correct' } });
+  expect(audit.before).toMatchObject({ status: 'CANCELLED', paid: false, paidMethod: null, paidAt: null });
+  expect(audit.after).toMatchObject({ status: 'NEW', paid: true, paidMethod: 'CASH', paidAt: now.toISOString() });
+});
+it.each(['NEW', 'CONTACTED', 'CONFIRMED'] as const)('cancel-all returns cutoff passed for expired %s parts', async status => {
+  const result = await createCustomerOrder(db, input(), now);
+  await db.order.updateMany({ data: { status } });
+  await expect(customerCancel(db, { viewToken: result.viewToken }, new Date('2026-12-10T12:00Z'))).rejects.toMatchObject({ code: 'CUTOFF_PASSED' });
+  expect(await db.order.count({ where: { status } })).toBe(2);
+});
+it('group view uses the first cancellable deadline and sums live pickup coins', async () => {
+  const result = await createCustomerOrder(db, input(), now);
+  let view = await getCustomerOrderView(db, result.viewToken, now);
+  expect(view.coinsOnPickup).toBe(80);
+  await customerCancel(db, { viewToken: result.viewToken, pickupDate: '2026-12-08' }, now);
+  view = await getCustomerOrderView(db, result.viewToken, now);
+  expect(view.cancelDeadlineLabel).toBe(view.parts![1].cancelDeadlineLabel);
+  expect(view.cancelDeadlineLabel).not.toBeNull();
+  expect(view.coinsOnPickup).toBe(40);
+  await customerCancel(db, { viewToken: result.viewToken }, now);
+  expect(await getCustomerOrderView(db, result.viewToken, now)).toMatchObject({ coinsOnPickup: 0, canCancel: false, cancelDeadlineLabel: null });
+});
+it('single-day customer reads do not open an interactive transaction', async () => {
+  const result = await createCustomerOrder(db, { pickupDate: '2026-12-08', items: [{ productId, qty: 1 }], fulfillment: 'PICKUP', wechatId: 'single' }, now);
+  const transaction = vi.spyOn(db, '$transaction');
+  try { await getCustomerOrderView(db, result.viewToken, now); expect(transaction).not.toHaveBeenCalled(); }
+  finally { transaction.mockRestore(); }
+});
+it('cancel-all queues one email containing exactly the cancelled parts and retries enqueue nothing', async () => {
+  const result = await createCustomerOrder(db, input(), now);
+  const cancelled = await customerCancel(db, { viewToken: result.viewToken }, now);
+  const notifications = await db.notification.findMany({ where: { kind: 'CUSTOMER_CANCELLED' } });
+  expect(notifications).toHaveLength(1);
+  expect(cancelled.notificationId).toBe(notifications[0].id);
+  const email = await renderNotification(db, notifications[0], now);
+  expect(email.text).toContain('12/8'); expect(email.text).toContain('12/10');
+  expect(await customerCancel(db, { viewToken: result.viewToken }, now)).toMatchObject({ alreadyCancelled: true, notificationId: null });
+  expect(await db.notification.count({ where: { kind: 'CUSTOMER_CANCELLED' } })).toBe(1);
+});
+it('cancel-all email excludes the part retained past cutoff', async () => {
+  const result = await createCustomerOrder(db, input(), now);
+  const later = new Date('2026-12-08T12:00Z');
+  const cancelled = await customerCancel(db, { viewToken: result.viewToken }, later);
+  const notification = await db.notification.findUniqueOrThrow({ where: { id: cancelled.notificationId! } });
+  const email = await renderNotification(db, notification, later);
+  expect(email.subject).toContain('12/10'); expect(email.subject).not.toContain('12/8');
+  expect(notification.payload).toMatchObject({ orderIds: [expect.any(String)] });
+});
+it('group deadline skips a live part whose cutoff has passed', async () => {
+  const result = await createCustomerOrder(db, input(), now);
+  const view = await getCustomerOrderView(db, result.viewToken, new Date('2026-12-08T12:00Z'));
+  expect(view.parts![0].cancelDeadlineLabel).toBeNull();
+  expect(view.cancelDeadlineLabel).toBe(view.parts![1].cancelDeadlineLabel);
+  expect(view.cancelDeadlineLabel).not.toBeNull();
+  expect(view.coinsOnPickup).toBe(80);
+});

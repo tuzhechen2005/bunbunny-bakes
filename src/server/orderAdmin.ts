@@ -297,6 +297,7 @@ async function customerCancelPart(
   input: { viewToken: string },
   now: Date,
   context?: Tx,
+  notify = true,
 ): Promise<CustomerCancelResult> {
   const viewToken = typeof input?.viewToken === "string" ? input.viewToken : "";
   if (!viewToken) throw new AppError("NOT_FOUND");
@@ -329,16 +330,16 @@ async function customerCancelPart(
       after: { status: "CANCELLED" },
       at: now,
     });
-    const notification = await enqueueNotification(tx, {
+    const notification = notify ? await enqueueNotification(tx, {
       kind: "CUSTOMER_CANCELLED",
       dedupeKey: `customer_cancelled:${order.id}`,
       payload: { orderId: order.id },
       now,
-    });
+    }) : null;
     return {
       status: "CANCELLED",
       alreadyCancelled: false,
-      notificationId: notification.created ? notification.id : null,
+      notificationId: notification?.created ? notification.id : null,
     };
   };
   return context ? execute(context) : runLocked(db, execute);
@@ -457,8 +458,8 @@ export async function adminCorrectStatus(
       action: "order.status_correct",
       entityType: "Order",
       entityId: order.id,
-      before: { status: order.status },
-      after: { status: data.to },
+      before: { status: order.status, ...(siblingPayment ? { paid: order.paid, paidMethod: order.paidMethod, paidAt: order.paidAt } : {}) },
+      after: { status: data.to, ...(siblingPayment ? { paid: siblingPayment.paid, paidMethod: siblingPayment.paidMethod, paidAt: siblingPayment.paidAt } : {}) },
       reason: data.reason,
       at: now,
     });
@@ -481,7 +482,7 @@ export async function adminSetPayment(
     const { order } = await lockOrder(tx, { id: data.orderId }, { lockDays: false });
     assertFresh(order, data.expectedUpdatedAt);
 
-    const members = order.groupId ? await tx.order.findMany({ where: { groupId: order.groupId, status: { notIn: ["CANCELLED", "REJECTED"] } } }) : [order];
+    const members = order.groupId && !["CANCELLED", "REJECTED"].includes(order.status) ? await tx.order.findMany({ where: { groupId: order.groupId, status: { notIn: ["CANCELLED", "REJECTED"] } } }) : [order];
     const payment = members[0] ?? order;
     const next = data.paid
       ? {
@@ -783,11 +784,28 @@ export async function customerCancel(db: DbClient, input: { viewToken: string; p
     await lockOpenDates(tx, members.map(p => fromDbDate(p.pickupDate)));
     const selected = input.pickupDate ? members.filter(p => fromDbDate(p.pickupDate) === input.pickupDate) : members.filter(p => customerCanCancel(p.status, now, p.cutoffAt));
     if (input.pickupDate && !selected.length) throw new AppError('NOT_FOUND');
-    if (!selected.length && members.some(p => p.status !== 'CANCELLED')) throw new AppError('NOT_CANCELLABLE');
+    if (!selected.length && members.some(p => p.status !== 'CANCELLED')) {
+      if (members.some(p => ['NEW', 'CONTACTED', 'CONFIRMED'].includes(p.status))) {
+        throw new AppError('CUTOFF_PASSED', { message: MESSAGES.cancelCutoffPassed });
+      }
+      throw new AppError('NOT_CANCELLABLE');
+    }
     let result: CustomerCancelResult = { status: 'CANCELLED', alreadyCancelled: true, notificationId: null };
+    const cancelledIds: string[] = [];
     for (const part of selected) {
-      try { const next = await customerCancelPart(db, { viewToken: part.viewToken }, now, tx); if (!next.alreadyCancelled) result = next; }
+      try {
+        const next = await customerCancelPart(db, { viewToken: part.viewToken }, now, tx, false);
+        if (!next.alreadyCancelled) { result = next; cancelledIds.push(part.id); }
+      }
       catch (e) { if (e instanceof AppError) throw new AppError(e.code, { message: e.message, extra: { ...e.extra, pickupDate: fromDbDate(part.pickupDate) } }); throw e; }
+    }
+    if (cancelledIds.length) {
+      const notification = await enqueueNotification(tx, {
+        kind: 'CUSTOMER_CANCELLED',
+        dedupeKey: `customer_cancelled:${cancelledIds.join(':')}`,
+        payload: { orderId: cancelledIds[0], orderIds: cancelledIds }, now,
+      });
+      result.notificationId = notification.created ? notification.id : null;
     }
     return result;
   });

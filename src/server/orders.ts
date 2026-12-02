@@ -597,6 +597,8 @@ async function createOrderGroup(db: DbClient, input: MultiOrderInput, now: Date,
       // Threshold has been checked on the group; the single carrier stores the benefit.
       coupon = { ...coupon, thresholdCents: 0 };
     }
+    // Acquire the union in product-id order before any part can take a product lock.
+    if (!coupon) await lockCartProducts(tx, parts.flatMap(p => p.items));
     const created: CreatedOrder[] = [];
     for (const [index, part] of parts.entries()) {
       try {

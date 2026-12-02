@@ -79,3 +79,21 @@ it('availability accepts a group coupon and reports its carrying date', async ()
   expect(result.pricing.totalCents).toBe(1796);
   expect(result.parts.find((p: { pickupDate: string }) => p.pickupDate === '2026-12-08').pricing.discountCents).toBe(200);
 });
+
+import { sendAfterResponse } from '@/server/outboxSend';
+it('empty-body group cancellation schedules its one combined notification after the response', async () => {
+  const result = await (await create(jsonRequest('/api/orders', body()))).json();
+  vi.mocked(sendAfterResponse).mockClear();
+  const response = await cancel(new Request('http://localhost/api/o/cancel', { method: 'POST', headers: { 'content-type': 'application/json' } }), tokenParams(result.viewToken));
+  expect(response.status).toBe(200);
+  const notifications = await db.notification.findMany({ where: { kind: 'CUSTOMER_CANCELLED' } });
+  expect(notifications).toHaveLength(1);
+  expect(sendAfterResponse).toHaveBeenCalledExactlyOnceWith(prisma, notifications[0].id, new Date());
+});
+it('empty-body cancellation reports cutoff passed when all pending parts have expired', async () => {
+  const result = await (await create(jsonRequest('/api/orders', body()))).json();
+  vi.setSystemTime(new Date('2026-12-10T12:00Z'));
+  const response = await cancel(new Request('http://localhost/api/o/cancel', { method: 'POST', headers: { 'content-type': 'application/json' } }), tokenParams(result.viewToken));
+  expect(response.status).toBe(409);
+  expect(await response.json()).toMatchObject({ error: 'CUTOFF_PASSED' });
+});

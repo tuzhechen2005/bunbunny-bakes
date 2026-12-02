@@ -168,10 +168,10 @@ async function getCustomerPartView(
 
 export async function getCustomerOrderView(db: DbClient, token: string, now: Date): Promise<CustomerOrderView> {
   if (!isWellFormedViewToken(token)) throw new AppError('NOT_FOUND');
+  const head = await db.order.findUnique({ where: { viewToken: token }, select: { groupId: true } });
+  if (!head) throw new AppError('NOT_FOUND');
+  if (!head.groupId) return getCustomerPartView(db, token, now);
   return db.$transaction(async tx => {
-    const head = await tx.order.findUnique({ where: { viewToken: token } });
-    if (!head) throw new AppError('NOT_FOUND');
-    if (!head.groupId) return getCustomerPartView(tx, token, now);
     const rows = await tx.order.findMany({ where: { groupId: head.groupId }, orderBy: [{ pickupDate: 'asc' }, { seq: 'asc' }] });
     const parts = await Promise.all(rows.map(async p => ({ ...await getCustomerPartView(tx, p.viewToken, now), cutoffAt: p.cutoffAt.toISOString() })));
     const live = parts.filter(p => p.statusKind !== 'CANCELLED');
@@ -179,6 +179,8 @@ export async function getCustomerOrderView(db: DbClient, token: string, now: Dat
     return { ...parts[0], parts, totalCents: live.reduce((sum, p) => sum + p.totalCents, 0),
       subtotalCents: live.reduce((sum, p) => sum + p.subtotalCents, 0), discountCents: live.reduce((sum, p) => sum + p.discountCents, 0),
       deliveryFeeCents: live.reduce((sum, p) => sum + p.deliveryFeeCents, 0), canCancel: live.some(p => p.canCancel),
+      cancelDeadlineLabel: live.find(p => p.canCancel)?.cancelDeadlineLabel ?? null,
+      coinsOnPickup: live.reduce((sum, p) => sum + p.coinsOnPickup, 0),
       drawCode: draw.drawCode, drawUsed: draw.drawUsed, drawState: draw.drawState };
-  }, { isolationLevel: 'RepeatableRead' });
+  }, { isolationLevel: 'RepeatableRead', maxWait: 20_000, timeout: 20_000 });
 }
