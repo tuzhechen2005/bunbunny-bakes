@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import { copy } from "@/copy";
 import { formatCents } from "@/domain/pricing";
 import type { CouponPreview, MenuProduct } from "@/lib/api";
@@ -23,6 +24,9 @@ export function CouponBlock({
   giftFlavorId,
   onGiftFlavor,
   wechatMismatch,
+  refused,
+  onAdd,
+  wechatId,
 }: Readonly<{
   coupons: CouponDetail[];
   selected: CouponDetail | null;
@@ -33,13 +37,41 @@ export function CouponBlock({
   giftFlavorId: string | null;
   onGiftFlavor: (id: string) => void;
   wechatMismatch: boolean;
+  /** Label of the coupon the server refused for this order, if any. */
+  refused: string | null;
+  /** Adds a coupon by its code for the form's WeChat ID; false when the server does not know it. */
+  onAdd: (code: string) => Promise<boolean>;
+  wechatId: string;
 }>) {
+  const [adding, setAdding] = useState(false);
+  const [code, setCode] = useState("");
+  const [addError, setAddError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const add = async () => {
+    if (!code.trim()) return;
+    if (!wechatId.trim()) { setAddError(t.couponAddNeedWechat); return; }
+    setBusy(true); setAddError(null);
+    const ok = await onAdd(code);
+    setBusy(false);
+    if (ok) { setAdding(false); setCode(""); } else setAddError(t.couponAddFailed);
+  };
+  const addForm = adding ? (
+    <div className="tg-coupon-add">
+      <input aria-label={t.couponAddCode} placeholder={t.couponAddCode} autoCapitalize="characters" autoComplete="off" value={code}
+        onChange={(e) => setCode(e.target.value)} data-testid="tg-coupon-add-code" />
+      <button type="button" disabled={busy} onClick={() => void add()} data-testid="tg-coupon-add-go">{t.couponAddGo}</button>
+      {addError ? <p className="tg-coupon-warn" role="alert">{addError}</p> : null}
+    </div>
+  ) : (
+    <button type="button" className="tg-coupon-addlink" onClick={() => setAdding(true)} data-testid="tg-coupon-add">{t.couponAdd}</button>
+  );
   if (coupons.length === 0) return null;
   const giftProduct = selected?.kind === "GIFT" && selected.productId ? byId.get(selected.productId) : undefined;
   const giftFlavors = giftProduct && !selected?.flavorId ? (giftProduct.flavors ?? []) : [];
   let line: string;
-  if (!selected) line = t.couponNone;
+  if (!selected) line = refused ? fill(t.couponRefused, { label: refused }) : t.couponNone;
   else if (needDate) line = t.couponPickDate;
+  else if (!preview && giftFlavors.length > 0 && !giftFlavorId) line = t.giftFlavorNeeded;
   else if (!preview) line = t.couponChecking;
   else if (preview.missingCents > 0) line = fill(t.couponMissing, { gap: formatCents(preview.missingCents), label: selected.label });
   else if (selected.kind === "GIFT") line = preview.capacityAvailable ? fill(t.couponGift, { label: selected.label }) : t.couponGiftFull;
@@ -81,6 +113,7 @@ export function CouponBlock({
           ))}
         </div>
       ) : null}
+      {addForm}
       {selected && wechatMismatch ? (
         <p className="tg-coupon-warn" data-testid="tg-coupon-wechat">
           {fill(t.couponWechat, { wechat: selected.wechatId })}

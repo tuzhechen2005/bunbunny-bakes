@@ -85,6 +85,29 @@ export function forgetCoupon(code: string) {
   }
 }
 
+/**
+ * Puts a coupon back on this phone by its code (won on another phone or browser, or lost). The server only
+ * answers for the WeChat ID it was won with; returns null when it is unknown, spent or expired.
+ */
+export async function addCoupon(code: string, wechatId: string): Promise<CouponDetail | null> {
+  try {
+    const r = await fetch("/api/draw/coupons", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ codes: [code.trim().toUpperCase()], wechatId: wechatId.trim() }),
+      cache: "no-store",
+    });
+    if (!r.ok) return null;
+    const j = (await r.json()) as { coupons?: Omit<CouponDetail, "wechatId">[] };
+    const c = j.coupons?.find((x) => x.status === "AVAILABLE");
+    if (!c) return null;
+    saveCoupon({ code: c.code, wechatId: wechatId.trim(), label: c.label, kind: c.kind, expiresAt: c.expiresAt });
+    return { ...c, wechatId: wechatId.trim() };
+  } catch {
+    return null;
+  }
+}
+
 /** The server's view of a coupon this phone holds (only returned for the matching WeChat ID). */
 export interface CouponDetail {
   code: string;

@@ -370,6 +370,46 @@
   background: var(--tg-maple);
   color: var(--tg-cream);
 }
+.tg-coupon-addlink {
+  margin-top: 8px;
+  padding: 6px 0;
+  background: none;
+  border: 0;
+  font: 600 13px/1.4 system-ui, -apple-system, "PingFang SC", sans-serif;
+  color: var(--tg-maple);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.tg-coupon-add {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+.tg-coupon-add input {
+  flex: 1;
+  min-width: 0;
+  height: 42px;
+  border-radius: 12px;
+  border: 1.5px solid var(--tg-line);
+  background: var(--tg-white);
+  padding: 0 10px;
+  font: 600 16px/1 system-ui, -apple-system, "PingFang SC", sans-serif;
+  text-transform: uppercase;
+}
+.tg-coupon-add button {
+  height: 42px;
+  padding: 0 16px;
+  border-radius: 12px;
+  border: 0;
+  background: var(--tg-maple);
+  color: var(--tg-white);
+  font: 700 15px/1 system-ui, -apple-system, "PingFang SC", sans-serif;
+}
+.tg-coupon-add .tg-coupon-warn {
+  flex-basis: 100%;
+  margin-top: 0;
+}
 .tg-coupon-warn {
   margin: 10px 0 0;
   font: 700 13px/1.4 system-ui, -apple-system, "PingFang SC", sans-serif;

@@ -30,7 +30,7 @@ import { RollNumber } from "./checkout/RollNumber";
 import { breakdownText, cartLineName, cartLineTotal, fill, formatDollars, weekdayList } from "./format";
 import { PoolBar } from "./rack/GroupProgress";
 import { CouponBlock } from "./thanksgiving/CouponBlock";
-import { forgetCoupon, usableCoupons, type CouponDetail } from "./thanksgiving/drawApi";
+import { addCoupon, forgetCoupon, usableCoupons, type CouponDetail } from "./thanksgiving/drawApi";
 import { ProductPhoto } from "./ProductCard";
 import { SiteFooter } from "./SiteFooter";
 import { useMenu } from "./useMenu";
@@ -316,6 +316,8 @@ export function CheckoutPage() {
   const [coupons, setCoupons] = useState<CouponDetail[]>([]);
   const [couponCode, setCouponCode] = useState<string | null>(null);
   const [giftFlavorId, setGiftFlavorId] = useState<string | null>(null);
+  /** The coupon the server said no to for this bag / date. It stays on the phone for another order. */
+  const [refusedCoupon, setRefusedCoupon] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
     void usableCoupons().then((list) => {
@@ -409,11 +411,14 @@ export function CheckoutPage() {
         );
       query().then((result) => {
         if (seq !== availSeq.current) return; // a newer query is in flight
-        // A coupon the server says no to (used, expired, not this WeChat ID) leaves this phone.
-        const refused = result.ok && result.data.couponPreview && (result.data.couponPreview as { valid?: boolean }).valid === false;
-        if ((result.couponRejected || refused) && coupon) {
-          forgetCoupon(coupon.code);
-          setCoupons((all) => all.filter((c) => c.code !== coupon.code));
+        // A coupon the server says no to for this bag or date is set aside for this order only; it is never
+        // removed from the phone here (a spent or expired one is dropped by usableCoupons on the next visit).
+        // A flavoured gift without its flavour yet is not a refusal: the block asks for the flavour.
+        const preview = result.ok ? (result.data.couponPreview as { valid?: boolean; reason?: string } | null | undefined) : null;
+        const refused = preview?.valid === false;
+        const askFlavor = refused && preview?.reason === "FLAVOR_REQUIRED" && coupon?.kind === "GIFT" && !coupon.flavorId && !giftFlavorId;
+        if ((result.couponRejected || refused) && coupon && !askFlavor) {
+          setRefusedCoupon(coupon.label);
           setCouponCode(null);
         }
         if (!result.ok || !Array.isArray(result.data.dates)) {
@@ -541,7 +546,8 @@ export function CheckoutPage() {
   // F2: flavours sold out on the chosen pickup date (advisory; the server rechecks on submit).
   const soldOutFlavors = new Set(data?.dates.find((d) => d.date === selectedDate)?.soldOutFlavorIds ?? []);
   const selectedPools = data?.dates.find((d) => d.date === selectedDate)?.groupPools ?? [];
-  const couponPreview = coupon && selectedDate ? data?.couponPreview : undefined;
+  const rawPreview = coupon && selectedDate ? data?.couponPreview : undefined;
+  const couponPreview = rawPreview && (rawPreview as { valid?: boolean }).valid !== false ? rawPreview : undefined;
   const couponUsable = !!couponPreview && couponPreview.missingCents === 0 && (coupon?.kind !== "GIFT" || couponPreview.capacityAvailable);
   const giftProduct = coupon?.kind === "GIFT" && coupon.productId ? byId.get(coupon.productId) : undefined;
   const needGiftFlavor = !!giftProduct && !coupon?.flavorId && (giftProduct.flavors?.length ?? 0) > 0 && !giftFlavorId;
@@ -1160,7 +1166,19 @@ export function CheckoutPage() {
             onSelect={(code) => {
               setCouponCode(code);
               setGiftFlavorId(null);
+              setRefusedCoupon(null);
             }}
+            refused={refusedCoupon}
+            onAdd={async (code) => {
+              const c = await addCoupon(code, wechatId);
+              if (!c) return false;
+              setCoupons((all) => [c, ...all.filter((x) => x.code !== c.code)]);
+              setCouponCode(c.code);
+              setGiftFlavorId(null);
+              setRefusedCoupon(null);
+              return true;
+            }}
+            wechatId={wechatId}
             preview={couponPreview}
             needDate={!!coupon && !selectedDate}
             byId={byId}
