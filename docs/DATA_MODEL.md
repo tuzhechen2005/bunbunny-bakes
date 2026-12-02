@@ -423,3 +423,27 @@ Order insertion, redemption, gifts, audit and outbox all commit or roll back tog
 Real Postgres tests: `tests/db/draw.test.ts`, `tests/db/draw.api.test.ts`,
 `tests/db/migration.draw.test.ts`; pure math and net ledger: `tests/unit/draw.test.ts`. Test DB
 `bunbunny_draw_test` only, selected via TEST_DATABASE_URL. Standard globalSetup.ts is unchanged.
+
+## 一单多天取货（D200，owner 12/01）
+
+迁移 `20261201000000_order_group` 仅给 `Order` 新增 `groupId UUID NULL` 和 `Order_groupId_idx`；
+不建 OrderGroup，不回填旧订单。每个部分仍独立保存 pickupDate/seq/orderNo/viewToken、items、金额、
+cutoffAt、status、库存/池关联。新建组有 2–4 个不同日期，单日 groupId=null。
+
+不变量与锁：
+
+- 创建按幂等键 advisory lock → 所有 OpenDate 按日期升序 FOR UPDATE → 原有单日校验与写入。
+  同一事务内创建所有部分、逐部分 AuditLog、一次兑换和一封 NEW_ORDER；失败无订单、审计、通知或兑换残留。
+  IP 计一次请求，微信未确认数量仍逐日检查。幂等键存最早部分，重试校验来源/微信号/日期集合后返回组。
+- 组内修改先取得 groupId advisory lock，再沿用 OpenDate → Order → Product 的锁序。
+  付款可不锁日期，但持组锁并在一个事务中同步所有有效部分及逐部分审计；updatedAt 均递增。
+  取消全部先锁所有涉及日期，逐部分遵守状态及 cutoff；不自动取消已过截止部分。
+- 展示顺序 pickupDate、seq；组总额为非 CANCELLED/REJECTED 部分的 totalCents 之和。
+  付款存储仍在部分上，台账/仪表盘继续逐部分求和，不额外加组金额。
+- 券仅存在一个部分；门槛用整组小计，折扣仍不能超过承载部分小计。取消其他部分不会重算优惠。
+  抽奖码仍用既有唯一 orderId；同组确认串行且查询所有兄弟部分，取消持码部分时迁移至有效兄弟部分。
+  组码退休以 draw.code.revoke 审计为准，不把接收部分过去的取消记录误认为新迁入码已退休。
+- 管理员改单仍逐部分；恢复取消部分继承已有有效兄弟部分付款，返券恢复按组小计验证。
+
+真实 Postgres 回归：`orders.multiday.test.ts`、`multiday.api.test.ts`；使用显式 `_test` 数据库，
+保留所有既有单日、并发、拼单/库存和抽奖测试。

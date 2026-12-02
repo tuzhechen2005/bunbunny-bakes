@@ -44,6 +44,7 @@ const localDate = z.string().refine(isLocalDate, { message: "Invalid date (YYYY-
 const statusEnum = z.enum(ORDER_STATUSES);
 
 export const listOrdersQuerySchema = z.object({
+  groupId: z.uuid().optional(),
   date: z.union([z.literal("all"), localDate]).optional(),
   from: localDate.optional(),
   to: localDate.optional(),
@@ -63,6 +64,7 @@ export const listOrdersQuerySchema = z.object({
 export type ListOrdersQuery = z.output<typeof listOrdersQuerySchema>;
 
 export interface OrderRow {
+  group?: OrderGroupSummary;
   id: string;
   orderNo: string;
   wechatId: string;
@@ -130,6 +132,7 @@ export async function listOrders(db: DbClient, query: ListOrdersQuery, now: Date
   } else {
     and.push({ pickupDate: { gte: toDbDate(today) } });
   }
+  if (query.groupId) and.push({ groupId: query.groupId });
   if (query.status?.length) and.push({ status: { in: query.status } });
   if (query.fulfillment) and.push({ fulfillment: query.fulfillment });
   if (query.paid !== undefined) and.push({ paid: query.paid });
@@ -168,6 +171,7 @@ export async function listOrders(db: DbClient, query: ListOrdersQuery, now: Date
   ]);
 
   const page = rows.slice(0, ORDERS_PAGE_SIZE);
+  const siblings = await db.order.findMany({ where: { groupId: { in: [...new Set(page.flatMap(p => p.groupId ? [p.groupId] : []))] } }, orderBy: [{ pickupDate: "asc" }, { seq: "asc" }] });
   const last = page[page.length - 1];
   const nextCursor =
     rows.length > ORDERS_PAGE_SIZE && last ? `${fromDbDate(last.pickupDate)}:${last.seq}` : null;
@@ -176,6 +180,7 @@ export async function listOrders(db: DbClient, query: ListOrdersQuery, now: Date
     orders: page.map((o) => {
       const pickupDate = fromDbDate(o.pickupDate);
       return {
+        ...(o.groupId ? { group: groupSummary(o.groupId, siblings.filter(p => p.groupId === o.groupId)) } : {}),
         id: o.id,
         orderNo: o.orderNo,
         wechatId: o.wechatId,
@@ -232,6 +237,7 @@ export interface OrderLogEntry {
 }
 
 export interface OrderDetail {
+  group?: OrderGroupSummary & { parts: { id: string; pickupDate: string; orderNo: string; status: OrderStatus; totalCents: number }[] };
   id: string;
   orderNo: string;
   wechatId: string;
@@ -279,8 +285,10 @@ export async function getOrderDetail(db: DbClient, id: string): Promise<OrderDet
     where: { entityType: "Order", entityId: id },
     orderBy: [{ at: "desc" }, { id: "desc" }],
   });
+  const siblings = order.groupId ? await db.order.findMany({ where: { groupId: order.groupId }, orderBy: [{ pickupDate: "asc" }, { seq: "asc" }] }) : [];
   const pickupDate = fromDbDate(order.pickupDate);
   return {
+    ...(order.groupId ? { group: { ...groupSummary(order.groupId, siblings), parts: siblings.map(p => ({ id: p.id, pickupDate: fromDbDate(p.pickupDate), orderNo: p.orderNo, status: p.status, totalCents: p.totalCents })) } } : {}),
     id: order.id,
     orderNo: order.orderNo,
     wechatId: order.wechatId,
@@ -320,7 +328,7 @@ export async function getOrderDetail(db: DbClient, id: string): Promise<OrderDet
     cancelledAt: iso(order.cancelledAt),
     cancelledBy: order.cancelledBy,
     updatedAt: order.updatedAt.toISOString(),
-    viewUrl: viewUrlOf(order.viewToken),
+    viewUrl: viewUrlOf(siblings[0]?.viewToken ?? order.viewToken),
     nextStatuses: nextStatusesOf(order.status),
     logs: logs.map((l) => ({
       id: l.id,
@@ -332,4 +340,11 @@ export async function getOrderDetail(db: DbClient, id: string): Promise<OrderDet
       reason: l.reason,
     })),
   };
+}
+
+
+export interface OrderGroupSummary { id: string; size: number; totalCents: number; paid: boolean; partNos: string[] }
+function groupSummary(id: string, parts: { totalCents: number; status: string; paid: boolean; orderNo: string }[]): OrderGroupSummary {
+  const live = parts.filter(p => !['CANCELLED', 'REJECTED'].includes(p.status));
+  return { id, size: parts.length, totalCents: live.reduce((n, p) => n + p.totalCents, 0), paid: live.length > 0 && live.every(p => p.paid), partNos: parts.map(p => p.orderNo) };
 }

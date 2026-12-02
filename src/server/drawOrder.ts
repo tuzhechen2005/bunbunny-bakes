@@ -26,8 +26,9 @@ export function couponGift(c: DrawCoupon | null, flavorId?: string | null): Cart
         throw drawUnavailable();
     return [{ productId: c.productId, flavorId: c.flavorId ?? flavorId, qty: c.qty }];
 }
-export function orderCouponPricing(c: DrawCoupon | null, subtotal: number, fee: number) {
-    const result = couponMath(subtotal, fee, c?.thresholdCents ?? 0, c?.kind === 'COUPON' ? c.amountCents : 0);
+export function orderCouponPricing(c: DrawCoupon | null, subtotal: number, fee: number, thresholdSubtotal = subtotal) {
+    if (c && thresholdSubtotal < c.thresholdCents) throw drawUnavailable();
+    const result = couponMath(subtotal, fee, 0, c?.kind === 'COUPON' ? c.amountCents : 0);
     if (result.missingCents)
         throw drawUnavailable();
     return result;
@@ -81,15 +82,18 @@ export async function restoreOrderCoupon(tx: Tx, order: {
     pickupDate: Date;
     subtotalCents: number;
     deliveryFeeCents: number;
+    groupId?: string | null;
 }, now: Date) {
     if (!order.couponId)
         return;
     const stored = await tx.drawCoupon.findUnique({ where: { id: order.couponId } });
+    const siblings = order.groupId ? await tx.order.aggregate({ where: { groupId: order.groupId, id: { not: order.id }, status: { notIn: ['CANCELLED', 'REJECTED'] } }, _sum: { subtotalCents: true } }) : null;
+    const thresholdSubtotal = order.subtotalCents + (siblings?._sum.subtotalCents ?? 0);
     let valid: DrawCoupon | null = null;
     try {
         if (stored) {
             valid = await findOrderCoupon(tx, stored.code, order.wechatId, order.pickupDate.toISOString().slice(0, 10), now);
-            orderCouponPricing(valid, order.subtotalCents, order.deliveryFeeCents);
+            orderCouponPricing(valid, order.subtotalCents, order.deliveryFeeCents, thresholdSubtotal);
         }
     }
     catch (e) {
@@ -101,7 +105,7 @@ export async function restoreOrderCoupon(tx: Tx, order: {
         await removeOrderCoupon(tx, order, now);
         return;
     }
-    const pricing = orderCouponPricing(valid, order.subtotalCents, order.deliveryFeeCents);
+    const pricing = orderCouponPricing(valid, order.subtotalCents, order.deliveryFeeCents, thresholdSubtotal);
     await redeemOrderCoupon(tx, valid, order.id, now);
     await tx.order.update({ where: { id: order.id }, data: { discountCents: pricing.discountCents, totalCents: pricing.totalCents } });
 }

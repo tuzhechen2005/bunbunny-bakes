@@ -71,7 +71,8 @@ export async function issueOrderDrawCode(tx: Tx, orderId: string, now: Date) {
     const c = await tx.drawCampaign.findUnique({ where: { id: 1 } });
     if (!c || !c.enabled || now < c.startAt || now > c.endAt)
         return;
-    if (await tx.drawCode.findUnique({ where: { orderId } }))
+    const order = await tx.order.findUniqueOrThrow({ where: { id: orderId } });
+    if (await tx.drawCode.findFirst({ where: order.groupId ? { order: { groupId: order.groupId } } : { orderId } }))
         return;
     await tx.drawCode.create({ data: { code: newDrawToken('DRAW'), source: 'ORDER', orderId, createdAt: now } });
     await writeAudit(tx, { actor: 'ADMIN', action: 'draw.code.issue', entityType: 'Order', entityId: orderId, at: now });
@@ -79,9 +80,10 @@ export async function issueOrderDrawCode(tx: Tx, orderId: string, now: Date) {
 
 // Cancellation history also covers already-spun codes retired before explicit revoke audits.
 export async function isDrawCodeRetired(db: DbClient | Tx, code: { id: string; orderId: string | null }) {
+    const grouped = code.orderId ? (await db.order.findUnique({ where: { id: code.orderId }, select: { groupId: true } }))?.groupId : null;
     return !!await db.auditLog.findFirst({ where: { OR: [
         { action: 'draw.code.revoke', entityType: 'DrawCode', entityId: code.id },
-        ...(code.orderId ? [{ entityType: 'Order', entityId: code.orderId,
+        ...(code.orderId && !grouped ? [{ entityType: 'Order', entityId: code.orderId,
             action: { in: ['order.cancel', 'order.status', 'order.status_correct'] },
             OR: [{ after: { path: ['status'], equals: 'CANCELLED' } }, { after: { path: ['status'], equals: 'REJECTED' } }],
         }] : []),
@@ -94,6 +96,15 @@ export async function revokeOrderDrawRewards(tx: Tx, orderId: string, actor: Act
     await lockDraw(tx);
     const code = await tx.drawCode.findUnique({ where: { orderId } });
     if (!code) return;
+    const order = await tx.order.findUniqueOrThrow({ where: { id: orderId } });
+    if (order.groupId) {
+        const live = await tx.order.findFirst({ where: { groupId: order.groupId, id: { not: orderId }, status: { notIn: ['CANCELLED', 'REJECTED'] } }, orderBy: [{ pickupDate: 'asc' }, { seq: 'asc' }] });
+        if (live && !await isDrawCodeRetired(tx, code)) {
+            await tx.drawCode.update({ where: { id: code.id }, data: { orderId: live.id } });
+            await writeAudit(tx, { actor, action: 'draw.code.move', entityType: 'DrawCode', entityId: code.id, before: { orderId }, after: { orderId: live.id }, at: now });
+            return;
+        }
+    }
     if (!code.usedAt) {
         await tx.drawCode.update({ where: { id: code.id }, data: { usedAt: now } });
     }

@@ -10,7 +10,7 @@ import { dayLabel } from "@/domain/dates";
 import { cutoffLabel } from "@/domain/cutoff";
 import { customerCanCancel, customerStatusText } from "@/domain/status";
 import { OCCUPYING_STATUSES, type OrderStatus } from "@/domain/types";
-import type { DbClient } from "./db";
+import type { DbClient, Tx } from "./db";
 import { fromDbDate } from "./dbDates";
 import { AppError } from "./errors";
 import { isWellFormedViewToken } from "./http";
@@ -18,6 +18,7 @@ import { isWellFormedViewToken } from "./http";
 export type StatusKind = "PENDING" | "CONFIRMED" | "BAKING" | "READY" | "COMPLETED" | "CANCELLED";
 
 export interface CustomerOrderView {
+  parts?: (Omit<CustomerOrderView, "parts"> & { cutoffAt: string })[];
   drawCode: string | null;
   drawUsed: boolean;
   drawState: "NEW" | "SPUN" | "RETIRED";
@@ -63,8 +64,8 @@ function deadlineWithoutSuffix(cutoffAt: Date): string {
 }
 
 /** Unknown and malformed tokens both throw the same NOT_FOUND. */
-export async function getCustomerOrderView(
-  db: DbClient,
+async function getCustomerPartView(
+  db: DbClient | Tx,
   token: string,
   now: Date,
 ): Promise<CustomerOrderView> {
@@ -162,4 +163,22 @@ export async function getCustomerOrderView(
       : null,
     note: order.note,
   };
+}
+
+
+export async function getCustomerOrderView(db: DbClient, token: string, now: Date): Promise<CustomerOrderView> {
+  if (!isWellFormedViewToken(token)) throw new AppError('NOT_FOUND');
+  return db.$transaction(async tx => {
+    const head = await tx.order.findUnique({ where: { viewToken: token } });
+    if (!head) throw new AppError('NOT_FOUND');
+    if (!head.groupId) return getCustomerPartView(tx, token, now);
+    const rows = await tx.order.findMany({ where: { groupId: head.groupId }, orderBy: [{ pickupDate: 'asc' }, { seq: 'asc' }] });
+    const parts = await Promise.all(rows.map(async p => ({ ...await getCustomerPartView(tx, p.viewToken, now), cutoffAt: p.cutoffAt.toISOString() })));
+    const live = parts.filter(p => p.statusKind !== 'CANCELLED');
+    const draw = parts.find(p => p.drawCode) ?? parts[0];
+    return { ...parts[0], parts, totalCents: live.reduce((sum, p) => sum + p.totalCents, 0),
+      subtotalCents: live.reduce((sum, p) => sum + p.subtotalCents, 0), discountCents: live.reduce((sum, p) => sum + p.discountCents, 0),
+      deliveryFeeCents: live.reduce((sum, p) => sum + p.deliveryFeeCents, 0), canCancel: live.some(p => p.canCancel),
+      drawCode: draw.drawCode, drawUsed: draw.drawUsed, drawState: draw.drawState };
+  }, { isolationLevel: 'RepeatableRead' });
 }

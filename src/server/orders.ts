@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { findOrderCoupon, couponGift, orderCouponPricing, redeemOrderCoupon, validateOrderGift } from './drawOrder';
 import type { DrawCoupon } from '@/generated/prisma/client';
 import { validateStock, validateGroupChoices } from "./groupStock";
@@ -26,12 +27,13 @@ import {
   loadProductMap,
   loadSettings,
   lockOpenDate,
+  lockOpenDates,
   type ProductInfoMap,
 } from "./day";
 import type { DbClient, Tx } from "./db";
 import { fromDbDate, toDbDate } from "./dbDates";
 import { AppError, isAppError } from "./errors";
-import { adminOrderSchema, customerOrderSchema, parseOrThrow } from "./orderSchemas";
+import { adminOrderSchema, customerOrderSchema, parseOrThrow, multiCustomerOrderSchema, multiAdminOrderSchema } from "./orderSchemas";
 import { enqueueNotification } from "./outbox";
 import { allocateSeq } from "./seq";
 import { newViewToken } from "./tokens";
@@ -50,10 +52,11 @@ export interface CreateOrderInput {
 }
 
 export interface CreatedOrder {
+  parts?: { pickupDate: string; orderNo: string }[];
   id: string;
   orderNo: string;
   viewToken: string;
-  /** The NEW_ORDER outbox row to send after commit; null for admin orders and replays. */
+  /** The NEW_ORDER outbox row to send after commit; null for single-day admin orders and replays. */
   notificationId: string | null;
   /** true when an existing order was returned for a repeated idempotencyKey (HTTP 200). */
   replayed: boolean;
@@ -85,6 +88,7 @@ function cartCutoff(cart: CartLine[], date: LocalDate, products: ProductInfoMap,
 }
 
 interface InsertInput {
+  groupId?: string;
   coupon?: DrawCoupon | null;
   gift?: CartLine[];
   date: LocalDate;
@@ -139,6 +143,7 @@ async function insertOrder(tx: Tx, input: InsertInput) {
 
   const order = await tx.order.create({
     data: {
+      groupId: input.groupId,
       pickupDate: toDbDate(date),
       seq,
       orderNo,
@@ -233,10 +238,10 @@ async function replayByIdempotencyKey(
 ): Promise<CreatedOrder | null> {
   const existing = await client.order.findUnique({
     where: { idempotencyKey: key },
-    select: { id: true, orderNo: true, viewToken: true, wechatId: true, pickupDate: true },
+    select: { id: true, orderNo: true, viewToken: true, wechatId: true, pickupDate: true, groupId: true },
   });
   if (!existing) return null;
-  if (existing.wechatId !== request.wechatId || fromDbDate(existing.pickupDate) !== request.pickupDate) {
+  if (existing.groupId || existing.wechatId !== request.wechatId || fromDbDate(existing.pickupDate) !== request.pickupDate) {
     throw new AppError("VALIDATION", { message: copy.errors.fallback, extra: { fields: {} } });
   }
   return { id: existing.id, orderNo: existing.orderNo, viewToken: existing.viewToken, notificationId: null, replayed: true };
@@ -255,10 +260,11 @@ function capacityError(violations: Violation[]): AppError | null {
  * Customer order (POST /api/orders). Throws AppError with API_SPEC §1 codes.
  * `now` is supplied by the caller (route: `new Date()`).
  */
-export async function createCustomerOrder(
+async function createCustomerPart(
   db: DbClient,
   input: CreateOrderInput,
   now: Date,
+  context?: PartContext,
 ): Promise<CreatedOrder> {
   const { ipHash: rawIpHash, ...rest } = input;
   const data = parseOrThrow(customerOrderSchema, rest);
@@ -268,7 +274,11 @@ export async function createCustomerOrder(
   const key = data.idempotencyKey;
 
   try {
-    return await db.$transaction(async (tx) => {
+    return await partTransaction(db, context, async (tx) => {
+      if (key) {
+        const lockKey = `order-key:${key}`;
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))`;
+      }
       // 1. Lock the day. Everything below sees the committed state of earlier creates.
       const openDate = await lockOpenDate(tx, date);
 
@@ -288,7 +298,7 @@ export async function createCustomerOrder(
       }
 
       // 5. Products and the per-item max (on merged quantities).
-      const coupon = data.couponCode ? await findOrderCoupon(tx,data.couponCode,data.wechatId,date,now) : null;
+      const coupon = context?.coupon ?? (data.couponCode ? await findOrderCoupon(tx,data.couponCode,data.wechatId,date,now) : null);
       const gift = couponGift(coupon,data.giftFlavorId);
       const capacityCart = [...cart,...gift];
       await lockCartProducts(tx, capacityCart);
@@ -364,6 +374,7 @@ export async function createCustomerOrder(
 
       // 9. Writes.
       const order = await insertOrder(tx, {
+        groupId: context?.groupId,
         date,
         cart, coupon, gift,
         fulfillment: data.fulfillment,
@@ -380,7 +391,7 @@ export async function createCustomerOrder(
       if (ipHash) {
         await tx.rateLimitHit.create({ data: { key: `order_ip:${ipHash}`, at: now } });
       }
-      const notification = await enqueueNotification(tx, {
+      const notification = context ? null : await enqueueNotification(tx, {
         kind: "NEW_ORDER",
         dedupeKey: `new_order:${order.id}`,
         payload: { orderId: order.id },
@@ -391,12 +402,12 @@ export async function createCustomerOrder(
         id: order.id,
         orderNo: order.orderNo,
         viewToken: order.viewToken,
-        notificationId: notification.created ? notification.id : null,
+        notificationId: notification?.created ? notification.id : null,
         replayed: false,
       };
-    }, TX_OPTIONS);
+    });
   } catch (e) {
-    if (isAppError(e) && e.code === "FULL") {
+    if (!context && isAppError(e) && e.code === "FULL") {
       // Display only, computed after the rollback without locks (DATA_MODEL §4 step 6).
       // A failure here must not turn FULL into a 500: fall back to "no suggestion".
       let suggestion: LocalDate | null = null;
@@ -432,16 +443,18 @@ export async function createCustomerOrder(
  * No ordering switch, cutoff, per-item max, rate limit or idempotency. Starts CONFIRMED.
  * Capacity violations -> OVER_LIMIT with `extra.violations`, unless override + reason.
  */
-export async function createAdminOrder(
+async function createAdminPart(
   db: DbClient,
   input: AdminCreateInput,
   now: Date,
+  context?: PartContext,
 ): Promise<CreatedOrder> {
   const data = parseOrThrow(adminOrderSchema, input);
+  if (data.couponCode || data.giftFlavorId) throw new AppError("VALIDATION");
   const date = data.pickupDate;
   const cart = mergeLines(data.items);
 
-  return db.$transaction(async (tx) => {
+  return partTransaction(db, context, async (tx) => {
     const openDate = await lockOpenDate(tx, date);
     // Same-day phone orders are allowed; past dates are not.
     if (!openDate || !openDate.isOpen || compareLocalDate(date, localDateOf(now)) < 0) {
@@ -449,7 +462,7 @@ export async function createAdminOrder(
     }
 
     const settings = await loadSettings(tx);
-    const coupon = data.couponCode ? await findOrderCoupon(tx,data.couponCode,data.wechatId,date,now) : null;
+    const coupon = context?.coupon ?? (data.couponCode ? await findOrderCoupon(tx,data.couponCode,data.wechatId,date,now) : null);
       const gift = couponGift(coupon,data.giftFlavorId);
       const capacityCart = [...cart,...gift];
       await lockCartProducts(tx, capacityCart);
@@ -488,6 +501,7 @@ export async function createAdminOrder(
     const preorder = capacityCart.filter(l => !l.stockLotId);
     const cutoffAt = preorder.length ? cartCutoff(preorder, date, products, settings) : stockCutoff!;
     const order = await insertOrder(tx, {
+      groupId: context?.groupId,
       date,
       cart, coupon, gift,
       fulfillment: data.fulfillment,
@@ -519,5 +533,85 @@ export async function createAdminOrder(
       notificationId: null,
       replayed: false,
     };
+  });
+}
+
+
+interface PartContext { tx: Tx; groupId: string; coupon: DrawCoupon | null }
+function partTransaction<T>(db: DbClient, context: PartContext | undefined, fn: (tx: Tx) => Promise<T>): Promise<T> {
+  return context ? fn(context.tx) : db.$transaction(fn, TX_OPTIONS);
+}
+export interface MultiOrderInput extends Omit<CreateOrderInput, "items" | "pickupDate"> {
+  parts: { pickupDate: LocalDate; items: CartLine[]; override?: boolean; reason?: string | null }[];
+  idempotencyKey: string;
+}
+export async function createCustomerOrder(db: DbClient, input: CreateOrderInput | MultiOrderInput, now: Date): Promise<CreatedOrder> {
+  return 'parts' in input ? createOrderGroup(db, input, now, false) : createCustomerPart(db, input, now);
+}
+export async function createAdminOrder(db: DbClient, input: AdminCreateInput | MultiOrderInput, now: Date): Promise<CreatedOrder> {
+  return 'parts' in input ? createOrderGroup(db, input, now, true) : createAdminPart(db, input, now);
+}
+
+async function createOrderGroup(db: DbClient, input: MultiOrderInput, now: Date, admin: boolean): Promise<CreatedOrder> {
+  const data = admin ? parseOrThrow(multiAdminOrderSchema, input) : parseOrThrow(multiCustomerOrderSchema, input);
+  const parts = [...data.parts].sort((a, b) => a.pickupDate.localeCompare(b.pickupDate));
+  return db.$transaction(async tx => {
+    // Serialize key reuse even when a retry supplies different dates.
+    const key = `order-key:${data.idempotencyKey}`;
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${key}, 0))`;
+    const existing = await tx.order.findUnique({ where: { idempotencyKey: data.idempotencyKey } });
+    if (existing) {
+      const siblings = existing.groupId ? await tx.order.findMany({ where: { groupId: existing.groupId }, orderBy: [{ pickupDate: 'asc' }, { seq: 'asc' }] }) : [];
+      if (!siblings.length || existing.wechatId !== data.wechatId || existing.source !== (admin ? 'ADMIN' : 'WEB') ||
+          siblings.map(p => fromDbDate(p.pickupDate)).join() !== parts.map(p => p.pickupDate).join()) throw new AppError('VALIDATION');
+      return { id: siblings[0].id, orderNo: siblings[0].orderNo, viewToken: siblings[0].viewToken, notificationId: null, replayed: true,
+        parts: siblings.map(p => ({ pickupDate: fromDbDate(p.pickupDate), orderNo: p.orderNo })) };
+    }
+    const days = await lockOpenDates(tx, parts.map(p => p.pickupDate));
+    const settings = await loadSettings(tx);
+    if (!admin && !settings.orderingEnabled) throw new AppError('ORDERING_DISABLED', { extra: { pickupDate: parts[0].pickupDate } });
+    for (const part of parts) {
+      const date = part.pickupDate, open = days.get(date);
+      if (!open?.isOpen || date < localDateOf(now) || (!admin && date === localDateOf(now) && !part.items.some(l => l.stockLotId))) {
+        throw new AppError('DATE_CLOSED', { extra: { pickupDate: date } });
+      }
+    }
+    const groupId = randomUUID();
+    let coupon: DrawCoupon | null = null;
+    let carrier = 0;
+    if (data.couponCode) {
+      // All pickup dates must be within the coupon's validity window.
+      try { coupon = await findOrderCoupon(tx, data.couponCode, data.wechatId, parts.at(-1)!.pickupDate, now); }
+      catch (e) { if (isAppError(e)) throw new AppError(e.code, { message: e.message, extra: { ...e.extra, pickupDate: parts.at(-1)!.pickupDate } }); throw e; }
+      await lockCartProducts(tx, [...parts.flatMap(p => p.items), ...couponGift(coupon, data.giftFlavorId)]);
+      const products = await loadProductMap(tx);
+      const subtotals = parts.map(p => {
+        try { return priceCart(mergeLines(p.items).map(l => {
+        if (!products[l.productId]) throw new AppError('PRODUCT_UNAVAILABLE', { extra: { pickupDate: p.pickupDate } });
+        return { ...l, ...currentLinePrice(l, products[l.productId]) };
+        }), data.fulfillment, settings).subtotalCents; }
+        catch (e) { if (isAppError(e)) throw new AppError(e.code, { message: e.message, extra: { ...e.extra, pickupDate: p.pickupDate } }); throw e; }
+      });
+      orderCouponPricing(coupon, subtotals.reduce((a, b) => a + b, 0), 0);
+      if (coupon.kind === 'COUPON') carrier = subtotals.indexOf(Math.max(...subtotals));
+      // Threshold has been checked on the group; the single carrier stores the benefit.
+      coupon = { ...coupon, thresholdCents: 0 };
+    }
+    const created: CreatedOrder[] = [];
+    for (const [index, part] of parts.entries()) {
+      try {
+        const body = { ...data, ...part, couponCode: null, idempotencyKey: null, ipHash: index === 0 ? input.ipHash : null };
+        const context = { tx, groupId, coupon: index === carrier ? coupon : null };
+        created.push(admin ? await createAdminPart(db, body, now, context) : await createCustomerPart(db, body, now, context));
+      } catch (e) {
+        if (isAppError(e)) throw new AppError(e.code, { message: e.message, extra: { ...e.extra, pickupDate: part.pickupDate } });
+        throw e;
+      }
+    }
+    const first = created[0];
+    await tx.order.update({ where: { id: first.id }, data: { idempotencyKey: data.idempotencyKey } });
+    const notification = await enqueueNotification(tx, { kind: 'NEW_ORDER', dedupeKey: `new_order:${groupId}`, payload: { orderId: first.id }, now });
+    return { ...first, notificationId: notification.created ? notification.id : null,
+      parts: created.map((p, i) => ({ pickupDate: parts[i].pickupDate, orderNo: p.orderNo })) };
   }, TX_OPTIONS);
 }

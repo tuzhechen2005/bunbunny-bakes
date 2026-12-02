@@ -229,6 +229,9 @@ model OpenDateFlavorLimit {
 }
 
 model Order {
+  groupId String? @db.Uuid
+
+  @@index([groupId])
   couponId String? @db.Uuid
   discountCents Int @default(0)
   coupon DrawCoupon? @relation(fields: [couponId], references: [id], onDelete: Restrict)

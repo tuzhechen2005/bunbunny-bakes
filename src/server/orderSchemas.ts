@@ -125,3 +125,21 @@ export function parseOrThrow<S extends z.ZodType>(schema: S, input: unknown): z.
   }
   return result.data;
 }
+
+// D200: the UI chooses dates explicitly; no implicit splitting.
+export const orderPartsSchema = z.array(customerOrderSchema.pick({ pickupDate: true, items: true }))
+  .min(2).max(4).refine(parts => new Set(parts.map(p => p.pickupDate)).size === parts.length, { message: F.pickupDate });
+export const multiCustomerOrderSchema = customerOrderSchema.omit({ pickupDate: true, items: true }).extend({
+  parts: orderPartsSchema,
+  idempotencyKey: z.uuidv4(),
+});
+export const multiAdminOrderSchema = customerOrderSchema.omit({ pickupDate: true, items: true }).extend({
+  parts: z.array(z.object({ pickupDate, items: baseShape.items, override: adminOrderSchema.shape.override, reason: adminOrderSchema.shape.reason }))
+    .min(2).max(4).superRefine((parts, ctx) => {
+      if (new Set(parts.map(p => p.pickupDate)).size !== parts.length) ctx.addIssue({ code: 'custom', message: F.pickupDate });
+      parts.forEach((p, i) => { if (p.override && !p.reason) ctx.addIssue({ code: 'custom', path: [i, 'reason'], message: F.reason }); });
+    }),
+  idempotencyKey: z.uuidv4(),
+  couponCode: z.null().optional(),
+  giftFlavorId: z.null().optional(),
+});
