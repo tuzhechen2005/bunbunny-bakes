@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Stepper } from "@/components/ui/Stepper";
 import { AssistantEntry } from "./assistant/AssistantEntry";
 import { TopBar } from "@/components/ui/TopBar";
@@ -13,14 +13,18 @@ import { dayLabel, weekdayOf } from "@/domain/dates";
 import { formatCents } from "@/domain/pricing";
 import {
   fetchAvailability,
+  fetchMultiAvailability,
   submitOrder,
   uuidV4,
   type Availability,
   type DateHint,
+  type CouponPreview,
   type DateOption,
   type Fulfillment,
   type MenuProduct,
+  type MultiAvailability,
 } from "@/lib/api";
+import { applyMoves, movableTo, pickupGroups, type PickupGroup } from "@/lib/pickupGroups";
 import { cart, clearPreferredDate, getPreferredDate, lineKey, setPreferredDate, useCart, useHydrated, type CartItem } from "@/lib/cart";
 import { useMotionPrefs } from "@/lib/motion/react";
 import { myOrders } from "@/lib/myOrders";
@@ -29,6 +33,7 @@ import { FieldError } from "./checkout/FieldError";
 import { RollNumber } from "./checkout/RollNumber";
 import { breakdownText, cartLineName, cartLineTotal, fill, formatDollars, weekdayList } from "./format";
 import { PoolBar } from "./rack/GroupProgress";
+import { openLots } from "./rack/StockOffer";
 import { CouponBlock } from "./thanksgiving/CouponBlock";
 import { addCoupon, forgetCoupon, usableCoupons, type CouponDetail } from "./thanksgiving/drawApi";
 import { ProductPhoto } from "./ProductCard";
@@ -64,6 +69,8 @@ type AvailState =
 
 interface SubmitError {
   message: string;
+  /** D200: the day of a multi-day order the error is about. */
+  partDate?: string;
   /** FULL: the suggested date (YYYY-MM-DD). */
   suggestion?: string;
   /** Which block shows it: the date block, or just above the submit button. */
@@ -332,6 +339,36 @@ export function CheckoutPage() {
     };
   }, []);
   const coupon = coupons.find((c) => c.code === couponCode) ?? null;
+
+  /**
+   * D200: a bag whose lines cannot all be picked up the same day becomes one order over several days. The bag is
+   * grouped by the weekdays each line allows (现货 by its lot's date); the customer may move a line to another day
+   * it allows and picks one date per group. One group = the ordinary single-day checkout below, unchanged.
+   */
+  const [moves, setMoves] = useState<Record<string, number>>({});
+  const [groupDates, setGroupDates] = useState<Record<number, string>>({});
+  const [lotDates, setLotDates] = useState<ReadonlyMap<string, string>>(new Map());
+  const hasStock = cartItems.some((i) => !!i.stockLotId);
+  useEffect(() => {
+    if (!hasStock) return;
+    let live = true;
+    void openLots().then((lots) => live && setLotDates(new Map(lots.map((l) => [l.lotId, l.date]))));
+    return () => {
+      live = false;
+    };
+  }, [hasStock]);
+  const groupProducts = useMemo(() => new Map((menu?.products ?? []).map((p) => [p.id, p])), [menu]);
+  const groups: PickupGroup[] = useMemo(
+    () => (splitPlan || !menu ? [] : applyMoves(pickupGroups(cartItems, groupProducts, lotDates), moves, groupProducts, lineKey)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [liveKey, frozen, splitPlan, menu, lotDates, moves],
+  );
+  const multi = groups.length > 1;
+  const groupsKey = JSON.stringify(groups.map((g) => g.items));
+  /** Each group's dates, asked with that group's lines only. */
+  const [groupAvail, setGroupAvail] = useState<{ key: string; dates: (DateOption[] | null)[] }>({ key: "", dates: [] });
+  /** Totals, per-day state and the coupon once every group has a date. */
+  const [multiAvail, setMultiAvail] = useState<{ key: string; data: MultiAvailability | null } | null>(null);
   const [wechatError, setWechatError] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState<SubmitError | null>(null);
   // Bumped whenever an error is raised, so the error line shakes again even with the same text.
@@ -363,6 +400,8 @@ export function CheckoutPage() {
       setSelectedDate(null);
       setSplitRaw(null);
       setHintDate(null);
+      setMoves({});
+      setGroupDates({});
       setAvailTick((n) => n + 1);
       keyRef.current = uuidV4();
     }
@@ -390,11 +429,11 @@ export function CheckoutPage() {
   // the same and the key stays, so a retry after a NETWORK error is still the same order.
   const keyFor = useRef("");
   useEffect(() => {
-    const sig = `${cartKey}|${selectedDate}|${fulfillment}`;
+    const sig = `${cartKey}|${selectedDate}|${fulfillment}|${multi ? `${groupsKey}|${JSON.stringify(groupDates)}` : ""}`;
     if (keyFor.current === sig) return;
     keyFor.current = sig;
     keyRef.current = uuidV4();
-  }, [cartKey, selectedDate, fulfillment]);
+  }, [cartKey, selectedDate, fulfillment, multi, groupsKey, groupDates]);
 
   // Re-query availability whenever the cart or fulfillment changes (DELIVERY_FULL depends on it).
   useEffect(() => {
@@ -445,6 +484,54 @@ export function CheckoutPage() {
     // `items` is captured through cartKey.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cartKey, fulfillment, menuReady, availTick, couponCode, giftFlavorId, coupon ? selectedDate : null]);
+
+  // D200: each group's dates (with its own lines), then the whole order once every group has a date.
+  const groupAvailKey = `${groupsKey}|${fulfillment}|${availTick}`;
+  useEffect(() => {
+    if (!multi || !menuReady) return;
+    let live = true;
+    void Promise.all(groups.map((g) => fetchAvailability(g.items, fulfillment))).then((rs) => {
+      if (live) setGroupAvail({ key: groupAvailKey, dates: rs.map((r) => (r.ok && Array.isArray(r.data.dates) ? r.data.dates : null)) });
+    });
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [multi, menuReady, groupAvailKey]);
+  const groupDatesReady = groupAvail.key === groupAvailKey;
+  /** The date chosen for group i, if that group can still take it (a 现货 group starts on its lot's date). */
+  const dateOfGroup = (i: number): string | null => {
+    const want = groupDates[i] ?? groups[i]?.date ?? null;
+    const dates = groupDatesReady ? groupAvail.dates[i] : null;
+    return want && dates?.some((d) => d.date === want && d.state === "AVAILABLE") ? want : null;
+  };
+  const chosen = multi ? groups.map((_, i) => dateOfGroup(i)) : [];
+  const allChosen = multi && chosen.every((d) => !!d) && new Set(chosen).size === chosen.length;
+  const multiKey = allChosen ? `${groupsKey}|${chosen.join(",")}|${fulfillment}|${couponCode}|${giftFlavorId}|${availTick}` : "";
+  useEffect(() => {
+    if (!multiKey) return;
+    let live = true;
+    const parts = groups.map((g, i) => ({ pickupDate: chosen[i]!, items: g.items }));
+    const withCoupon = coupon ? { couponCode: coupon.code, wechatId: coupon.wechatId, giftFlavorId } : undefined;
+    void fetchMultiAvailability(parts, fulfillment, withCoupon).then(async (r) => {
+      let result = r;
+      if (!r.ok && withCoupon) result = await fetchMultiAvailability(parts, fulfillment);
+      if (!live) return;
+      const preview = result.ok ? (result.data.couponPreview as { valid?: boolean; reason?: string } | null | undefined) : null;
+      const refused = (!r.ok && !!withCoupon) || preview?.valid === false;
+      const askFlavor = preview?.valid === false && preview.reason === "FLAVOR_REQUIRED" && coupon?.kind === "GIFT" && !coupon.flavorId && !giftFlavorId;
+      if (refused && coupon && !askFlavor) {
+        setRefusedCoupon(coupon.label);
+        setCouponCode(null);
+      }
+      setMultiAvail({ key: multiKey, data: result.ok && Array.isArray(result.data.parts) ? result.data : null });
+    });
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [multiKey]);
+  const multiData = multiAvail && multiAvail.key === multiKey ? multiAvail.data : null;
 
   // Blocks rise in one after another when the form first shows (reduced motion: fade only).
   useEffect(() => {
@@ -546,8 +633,8 @@ export function CheckoutPage() {
   // F2: flavours sold out on the chosen pickup date (advisory; the server rechecks on submit).
   const soldOutFlavors = new Set(data?.dates.find((d) => d.date === selectedDate)?.soldOutFlavorIds ?? []);
   const selectedPools = data?.dates.find((d) => d.date === selectedDate)?.groupPools ?? [];
-  const rawPreview = coupon && selectedDate ? data?.couponPreview : undefined;
-  const couponPreview = rawPreview && (rawPreview as { valid?: boolean }).valid !== false ? rawPreview : undefined;
+  const rawPreview = multi ? (coupon && allChosen ? (multiData?.couponPreview ?? undefined) : undefined) : coupon && selectedDate ? data?.couponPreview : undefined;
+  const couponPreview = rawPreview && (rawPreview as { valid?: boolean }).valid !== false ? (rawPreview as CouponPreview) : undefined;
   const couponUsable = !!couponPreview && couponPreview.missingCents === 0 && (coupon?.kind !== "GIFT" || couponPreview.capacityAvailable);
   const giftProduct = coupon?.kind === "GIFT" && coupon.productId ? byId.get(coupon.productId) : undefined;
   const needGiftFlavor = !!giftProduct && !coupon?.flavorId && (giftProduct.flavors?.length ?? 0) > 0 && !giftFlavorId;
@@ -608,8 +695,8 @@ export function CheckoutPage() {
       raiseWechatError(t.wechatRequired);
       invalid = true;
     }
-    if (!selectedDate) {
-      raiseSubmitError({ message: t.pickDate, where: "date" });
+    if (multi ? !allChosen : !selectedDate) {
+      raiseSubmitError({ message: multi ? t.multiPickAll : t.pickDate, where: "date" });
       invalid = true;
     }
     if (coupon && couponUsable && trimmed && trimmed !== coupon.wechatId) {
@@ -620,19 +707,22 @@ export function CheckoutPage() {
       raiseSubmitError({ message: copy.customer.thanksgiving.giftFlavorNeeded, where: "submit" });
       invalid = true;
     }
-    if (invalid || !selectedDate) return;
+    if (invalid || (!multi && !selectedDate)) return;
 
     submittingRef.current = true;
     inflight.current = true;
     setSubmitting(true);
-    const result = await submitOrder({
-      items: items.map(({ productId, qty, flavorId, stockLotId }) => ({
+    const wire = (list: readonly CartItem[]) =>
+      list.map(({ productId, qty, flavorId, stockLotId }) => ({
         productId,
         qty,
         ...(flavorId ? { flavorId } : {}),
         ...(stockLotId ? { stockLotId } : byId.get(productId)?.saleMode === "GROUP" ? { ifNotFormed } : {}),
-      })),
-      pickupDate: selectedDate,
+      }));
+    const result = await submitOrder({
+      ...(multi
+        ? { parts: groups.map((g, i) => ({ pickupDate: chosen[i]!, items: wire(g.items) })) }
+        : { items: wire(items), pickupDate: selectedDate! }),
       ...(couponUsable && coupon ? { couponCode: coupon.code, ...(giftFlavorId ? { giftFlavorId } : {}) } : {}),
       fulfillment,
       wechatId: trimmed.slice(0, WECHAT_MAX),
@@ -706,6 +796,13 @@ export function CheckoutPage() {
       return;
     }
     requery();
+    if (multi && err.pickupDate) {
+      // D200: say which day failed; the customer changes that day's date or its lines.
+      const named = (copy.errors as Record<string, unknown>)[err.error];
+      const known = typeof named === "string" ? named : copy.errors.fallback;
+      raiseSubmitError({ message: fill(t.multiDayError, { day: safeDayLabel(err.pickupDate), message: known }), where: "date", partDate: err.pickupDate });
+      return;
+    }
     if (err.error === "FULL" || err.error === "WEEKDAY_UNAVAILABLE") setHintDate(selectedDate);
     switch (err.error) {
       case "WEEKDAY_UNAVAILABLE":
@@ -962,7 +1059,78 @@ export function CheckoutPage() {
             </div>
           ) : null}
 
-          {/* 1. Dates */}
+          {/* 1. Dates — D200: one row of dates per group when the order spans several days */}
+          {multi ? (
+            <Block n={1} title={t.datesTitle} note={fill(t.multiNote, { n: groups.length })} noteTestId="multi-note" testId="dates">
+              {groups.map((g, i) => {
+                const dates = groupDatesReady ? groupAvail.dates[i] : undefined;
+                const shown = (dates ?? []).filter((d) => g.days.includes(weekdayOf(d.date)) && (!g.date || d.date === g.date));
+                return (
+                  <div key={i} className={i > 0 ? "mt-6" : undefined} data-testid="multi-group">
+                    <p className="mb-2 flex items-baseline gap-2 text-[14px] font-bold">
+                      {fill(t.multiGroup, { n: i + 1 })}
+                      <span className="text-[12.5px] font-medium text-c-grey">{weekdayList(g.days)}</span>
+                    </p>
+                    <ul className="mb-2.5 flex flex-wrap gap-1.5">
+                      {g.items.map((item) => {
+                        const p = byId.get(item.productId);
+                        if (!p) return null;
+                        const to = g.items.length > 1 ? movableTo(groups, i, item, groupProducts) : [];
+                        return (
+                          <li key={lineKey(item)} className="flex min-h-9 items-center gap-1.5 rounded-full bg-c-wash py-1 pr-1 pl-3 text-[13px] font-semibold" data-testid="multi-line">
+                            <span>
+                              {cartLineName(item, p)} <span className="font-num">×{item.qty}</span>
+                            </span>
+                            {to.length > 0 ? (
+                              <button
+                                type="button"
+                                className={`min-h-8 rounded-full bg-c-paper px-2.5 text-xs font-bold ${focusRing}`}
+                                onClick={() => setMoves((m) => ({ ...m, [lineKey(item)]: to[0] }))}
+                                data-testid="multi-move"
+                              >
+                                {fill(t.multiMove, { n: to[0] + 1 })}
+                              </button>
+                            ) : (
+                              <span className="w-1.5" aria-hidden="true" />
+                            )}
+                          </li>
+                        );
+                      })}
+                    </ul>
+                    {dates === undefined ? (
+                      <DatesSkeleton />
+                    ) : dates === null ? (
+                      <div className="flex items-center gap-3">
+                        <p role="alert" className="text-sm font-semibold text-c-red">{t.datesFailed}</p>
+                        <button type="button" className={`min-h-11 px-2 text-sm font-bold underline ${focusRing}`} onClick={requery}>
+                          {t.retry}
+                        </button>
+                      </div>
+                    ) : shown.length === 0 ? (
+                      <p className="text-sm text-c-grey" data-testid="multi-no-dates">{t.multiNoDates}</p>
+                    ) : (
+                      <div className="-mx-5 flex snap-x snap-mandatory scroll-px-5 gap-2.5 overflow-x-auto px-5 pt-1 pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                        {shown.map((d) => (
+                          <DateCard
+                            key={d.date}
+                            option={d}
+                            selected={chosen[i] === d.date}
+                            reduced={reduced}
+                            onSelect={() => {
+                              if (d.state !== "AVAILABLE") return;
+                              setSubmitError(null);
+                              setGroupDates((x) => ({ ...x, [i]: d.date }));
+                            }}
+                          />
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+              {dateError ? <FieldError message={dateError.message} seq={errorSeq} testId="submit-error" /> : null}
+            </Block>
+          ) : (
           <Block
             n={1}
             title={t.datesTitle}
@@ -1036,6 +1204,7 @@ export function CheckoutPage() {
               </div>
             ) : null}
           </Block>
+          )}
 
           {/* 2. Pickup or delivery */}
           <Block n={2} title={t.fulfillmentTitle}>
@@ -1078,7 +1247,7 @@ export function CheckoutPage() {
                         min: formatDollars(menu.freeDeliveryMinCents),
                       })}
                     </span>
-                    {gap > 0 ? (
+                    {gap > 0 && !multi ? (
                       <>
                         {t.deliveryGapJoin}
                         <b className="font-bold text-c-red" data-testid="delivery-gap">
@@ -1180,7 +1349,7 @@ export function CheckoutPage() {
             }}
             wechatId={wechatId}
             preview={couponPreview}
-            needDate={!!coupon && !selectedDate}
+            needDate={!!coupon && (multi ? !allChosen : !selectedDate)}
             byId={byId}
             giftFlavorId={giftFlavorId}
             onGiftFlavor={setGiftFlavorId}
@@ -1189,7 +1358,32 @@ export function CheckoutPage() {
 
           {/* Totals (server-computed, display only) */}
           <section className="mt-[34px] border-t-[1.5px] border-c-ink pt-[18px]" data-rise="" data-testid="totals">
-            {data ? (
+            {multi ? (
+              multiData ? (
+                <>
+                  {multiData.parts.map((p) => (
+                    <div key={p.pickupDate} className="flex items-baseline justify-between text-[15px] leading-8" data-testid="total-part">
+                      <span>{fill(t.multiPartLine, { day: safeDayLabel(p.pickupDate) })}</span>
+                      <span className="font-num font-semibold">{formatCents(p.pricing.subtotalCents + p.pricing.deliveryFeeCents)}</span>
+                    </div>
+                  ))}
+                  {couponUsable && couponPreview && couponPreview.discountCents > 0 ? (
+                    <div className="flex items-baseline justify-between text-[15px] leading-8 text-c-red" data-testid="total-discount">
+                      <span>{copy.customer.thanksgiving.couponLine}</span>
+                      <span className="font-num font-semibold">−{formatCents(couponPreview.discountCents)}</span>
+                    </div>
+                  ) : null}
+                  <div className="mt-1.5 flex items-baseline justify-between font-display text-lg leading-none">
+                    <span>{t.total}</span>
+                    <RollNumber value={formatCents(multiData.pricing.totalCents)} className="font-num text-[40px] leading-[1.15] font-bold" testId="total-total" />
+                  </div>
+                </>
+              ) : allChosen ? (
+                <div className="ui-skel h-12 rounded-2xl" aria-hidden="true" />
+              ) : (
+                <p className="text-sm text-c-grey" data-testid="multi-total-wait">{t.multiPickAll}</p>
+              )
+            ) : data ? (
               <>
                 {delivery ? (
                   <div className="flex items-baseline justify-between text-[15px] leading-8">

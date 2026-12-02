@@ -47,3 +47,15 @@ describe("D200 pickup groups", () => {
     expect(movableTo(g, 0, g[0].items[0], products)).toEqual([]);
   });
 });
+
+describe("D200 moves", () => {
+  it("a line moves to a group whose days it allows; never empties a group; bad targets ignored", async () => {
+    const { applyMoves } = await import("@/lib/pickupGroups");
+    const key = (i: { productId: string; flavorId?: string | null }) => `${i.productId}::${i.flavorId ?? ""}`;
+    const g = pickupGroups([{ productId: "tue", qty: 1 }, { productId: "basque", flavorId: "matcha", qty: 1 }, { productId: "bun", qty: 1 }], products);
+    const moved = applyMoves(g, { "bun::": 1 }, products, key);
+    expect(moved[1].items.map((i) => i.productId)).toEqual(["basque", "bun"]);
+    expect(applyMoves(g, { "tue::": 1 }, products, key)[0].items.map((i) => i.productId)).toEqual(["tue", "bun"]);
+    expect(applyMoves(g, { "bun::": 7 }, products, key)).toEqual(g);
+  });
+});

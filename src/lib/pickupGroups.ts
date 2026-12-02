@@ -4,7 +4,7 @@
 import type { CartItem } from "./cart";
 
 export interface GroupProduct {
-  pickupWeekdays: number[];
+  pickupWeekdays?: number[];
   flavors?: { id: string; pickupWeekdays?: number[] }[];
 }
 
@@ -22,7 +22,7 @@ export const MAX_PICKUP_GROUPS = 4;
 /** Weekdays this line can be picked up: the product's days ∩ the flavour's own days (empty = every day). */
 export function lineDays(item: CartItem, products: ReadonlyMap<string, GroupProduct>): number[] {
   const p = products.get(item.productId);
-  const own = p?.pickupWeekdays.length ? p.pickupWeekdays : ALL;
+  const own = p?.pickupWeekdays?.length ? p.pickupWeekdays : ALL;
   const f = item.flavorId ? p?.flavors?.find((x) => x.id === item.flavorId) : undefined;
   const fd = f?.pickupWeekdays?.length ? f.pickupWeekdays : ALL;
   return own.filter((d) => fd.includes(d));
@@ -74,4 +74,23 @@ export function movableTo(groups: readonly PickupGroup[], from: number, item: Ca
   if (item.stockLotId) return [];
   const days = lineDays(item, products);
   return groups.map((g, i) => i).filter((i) => i !== from && meet(groups[i].days, days).length > 0);
+}
+
+/** The customer's moves (line key → group index) applied where the line can go; others stay put. */
+export function applyMoves(
+  groups: readonly PickupGroup[],
+  moves: Readonly<Record<string, number>>,
+  products: ReadonlyMap<string, GroupProduct>,
+  keyOf: (item: CartItem) => string,
+): PickupGroup[] {
+  const out = groups.map((g) => ({ ...g, items: [...g.items] }));
+  for (const [key, to] of Object.entries(moves)) {
+    const from = out.findIndex((g) => g.items.some((i) => keyOf(i) === key));
+    if (from < 0 || from === to || !out[to]) continue;
+    const item = out[from].items.find((i) => keyOf(i) === key)!;
+    if (!movableTo(out, from, item, products).includes(to) || out[from].items.length === 1) continue;
+    out[from].items = out[from].items.filter((i) => i !== item);
+    out[to].items.push(item);
+  }
+  return out;
 }

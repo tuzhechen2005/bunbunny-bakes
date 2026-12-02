@@ -113,6 +113,30 @@ export interface OrderCreated {
   orderNo: string;
   viewToken: string;
   url: string;
+  /** D200: present for a multi-day order. */
+  parts?: { pickupDate: string; orderNo: string }[];
+}
+
+/** D200: one order, several pickup days — one part per day. */
+export interface OrderPartRequest {
+  pickupDate: string;
+  items: (CartItem & { ifNotFormed?: "CONTACT" | "CANCEL" })[];
+}
+export type MultiOrderRequest = Omit<OrderRequest, "items" | "pickupDate"> & { parts: OrderPartRequest[] };
+
+export interface PartAvailability {
+  pickupDate: string;
+  state: DateState | "DATE_CLOSED";
+  cutoffAt?: string;
+  cutoffLabel?: string;
+  cartProblems: CartProblem[];
+  pricing: { subtotalCents: number; deliveryFeeCents: number; discountCents?: number; totalCents: number; freeDeliveryGapCents: number };
+}
+export interface MultiAvailability {
+  orderingEnabled: boolean;
+  pricing: { subtotalCents: number; deliveryFeeCents: number; discountCents?: number; totalCents: number };
+  couponPreview?: (CouponPreview & { partDate?: string }) | { valid: false; reason: string } | null;
+  parts: PartAvailability[];
 }
 
 /** Error body of API_SPEC §1; `NETWORK` = no usable response. */
@@ -120,6 +144,8 @@ export interface ApiError {
   error: string;
   message: string;
   suggestion?: string | null;
+  /** D200: which day of a multi-day order failed. */
+  pickupDate?: string;
   fields?: Record<string, string>;
 }
 
@@ -133,6 +159,7 @@ function toApiError(body: unknown): ApiError {
   const message = typeof b.message === "string" && b.message ? b.message : copy.errors.fallback;
   const result: ApiError = { error, message };
   if (typeof b.suggestion === "string" || b.suggestion === null) result.suggestion = b.suggestion;
+  if (typeof b.pickupDate === "string") result.pickupDate = b.pickupDate;
   if (b.fields && typeof b.fields === "object") {
     const fields: Record<string, string> = {};
     for (const [key, value] of Object.entries(b.fields as Record<string, unknown>)) {
@@ -186,7 +213,26 @@ export function fetchAvailability(
   });
 }
 
-export function submitOrder(body: OrderRequest): Promise<ApiResult<OrderCreated>> {
+const wireItem = ({ productId, qty, flavorId, stockLotId }: CartItem) => ({
+  productId,
+  qty,
+  ...(flavorId ? { flavorId } : {}),
+  ...(stockLotId ? { stockLotId } : {}),
+});
+
+/** D200: totals, per-day state and the coupon for a multi-day order (nothing is reserved). */
+export function fetchMultiAvailability(
+  parts: { pickupDate: string; items: readonly CartItem[] }[],
+  fulfillment: Fulfillment,
+  coupon?: { couponCode: string; wechatId: string; giftFlavorId?: string | null },
+): Promise<ApiResult<MultiAvailability>> {
+  return request<MultiAvailability>("/api/availability", {
+    method: "POST",
+    body: { ...(coupon ?? {}), parts: parts.map((p) => ({ pickupDate: p.pickupDate, items: p.items.map(wireItem) })), fulfillment },
+  });
+}
+
+export function submitOrder(body: OrderRequest | MultiOrderRequest): Promise<ApiResult<OrderCreated>> {
   return request<OrderCreated>("/api/orders", { method: "POST", body });
 }
 

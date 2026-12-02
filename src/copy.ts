@@ -271,6 +271,13 @@ export const copy = {
       pieceJoin: "、",
       /** Shown while a split order is being placed: only `here` is in this order. */
       splitNotice: "先订这些，其余 {n} 个留在纸袋里",
+      multiNote: "这一单分 {n} 天取",
+      multiGroup: "第 {n} 天",
+      multiMove: "改到第 {n} 天",
+      multiPickAll: "每一天都要选好取货日期",
+      multiDayError: "{day}：{message}",
+      multiNoDates: "这几样最近没有能取的日期",
+      multiPartLine: "{day} 取",
       splitUndo: "改回",
     },
     /** Order page /o/{token} (PAGES.md), also the "order submitted" page. */

@@ -18,7 +18,7 @@ export interface PublicLot {
 }
 
 let cached: { at: number; lots: Promise<PublicLot[]> } | null = null;
-function openLots(): Promise<PublicLot[]> {
+export function openLots(): Promise<PublicLot[]> {
   if (!cached || Date.now() - cached.at > 30_000) {
     cached = {
       at: Date.now(),
