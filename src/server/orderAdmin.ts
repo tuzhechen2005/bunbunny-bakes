@@ -175,8 +175,12 @@ async function lockOrder(
   where: { id: string } | { viewToken: string },
   options: { extraDates?: LocalDate[]; lockDays?: boolean } = {},
 ): Promise<Locked> {
-  const head = await tx.order.findUnique({ where, select: { id: true, pickupDate: true } });
+  const head = await tx.order.findUnique({ where, select: { id: true, pickupDate: true, groupId: true } });
   if (!head) throw new AppError("NOT_FOUND");
+  if (head.groupId) {
+    const key = `order-group:${head.groupId}`;
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${key}, 0))`;
+  }
   const date = fromDbDate(head.pickupDate);
   const days =
     options.lockDays === false
@@ -288,15 +292,16 @@ async function auditOverride(tx: Tx, orderId: string, violations: Violation[], r
 // ---------------------------------------------------------------------------------------
 // Customer cancel (POST /api/o/{token}/cancel; CAPACITY_RULES §9, D26)
 
-export async function customerCancel(
+async function customerCancelPart(
   db: DbClient,
   input: { viewToken: string },
   now: Date,
+  context?: Tx,
 ): Promise<CustomerCancelResult> {
   const viewToken = typeof input?.viewToken === "string" ? input.viewToken : "";
   if (!viewToken) throw new AppError("NOT_FOUND");
 
-  return runLocked(db, async (tx) => {
+  const execute = async (tx: Tx): Promise<CustomerCancelResult> => {
     const { order } = await lockOrder(tx, { viewToken });
     if (order.status === "CANCELLED") {
       return { status: "CANCELLED", alreadyCancelled: true, notificationId: null };
@@ -335,7 +340,8 @@ export async function customerCancel(
       alreadyCancelled: false,
       notificationId: notification.created ? notification.id : null,
     };
-  });
+  };
+  return context ? execute(context) : runLocked(db, execute);
 }
 
 // ---------------------------------------------------------------------------------------
@@ -427,7 +433,8 @@ export async function adminCorrectStatus(
       }
     }
 
-    const data2: Prisma.OrderUpdateInput = { status: data.to, updatedAt: nextUpdatedAt(order.updatedAt, now) };
+    const siblingPayment = order.groupId && correctionReoccupies(order.status, data.to) ? await tx.order.findFirst({ where: { groupId: order.groupId, id: { not: order.id }, status: { notIn: ['CANCELLED', 'REJECTED'] } } }) : null;
+    const data2: Prisma.OrderUpdateInput = { ...(siblingPayment ? { paid: siblingPayment.paid, paidMethod: siblingPayment.paidMethod, paidAt: siblingPayment.paidAt } : {}), status: data.to, updatedAt: nextUpdatedAt(order.updatedAt, now) };
     if (CONFIRMED_OR_LATER.includes(data.to) && order.confirmedAt === null) data2.confirmedAt = now;
     if (order.status === "CANCELLED") {
       data2.cancelledAt = null;
@@ -474,27 +481,24 @@ export async function adminSetPayment(
     const { order } = await lockOrder(tx, { id: data.orderId }, { lockDays: false });
     assertFresh(order, data.expectedUpdatedAt);
 
+    const members = order.groupId ? await tx.order.findMany({ where: { groupId: order.groupId, status: { notIn: ["CANCELLED", "REJECTED"] } } }) : [order];
+    const payment = members[0] ?? order;
     const next = data.paid
       ? {
           paid: true,
-          paidAt: order.paid && order.paidAt ? order.paidAt : now,
-          paidMethod: data.method ?? order.paidMethod ?? null,
+          paidAt: payment.paid && payment.paidAt ? payment.paidAt : now,
+          paidMethod: data.method ?? payment.paidMethod ?? null,
         }
       : { paid: false, paidAt: null, paidMethod: null };
 
-    const updated = await tx.order.update({
+    for (const member of members) {
+      await tx.order.update({ where: { id: member.id }, data: { ...next, updatedAt: nextUpdatedAt(member.updatedAt, now) } });
+      await writeAudit(tx, { actor: "ADMIN", action: "order.paid", entityType: "Order", entityId: member.id,
+        before: { paid: member.paid, paidMethod: member.paidMethod, paidAt: member.paidAt }, after: next, at: now });
+    }
+    const updated = await tx.order.findUniqueOrThrow({
       where: { id: order.id },
-      data: { ...next, updatedAt: nextUpdatedAt(order.updatedAt, now) },
       select: summarySelect,
-    });
-    await writeAudit(tx, {
-      actor: "ADMIN",
-      action: "order.paid",
-      entityType: "Order",
-      entityId: order.id,
-      before: { paid: order.paid, paidMethod: order.paidMethod, paidAt: order.paidAt },
-      after: next,
-      at: now,
     });
     return summaryOf(updated);
   });
@@ -530,6 +534,9 @@ export async function adminEditOrder(
     const oldCart: CartLine[] = mergeLines(order.items.filter(i => !i.isGift).map((i) => ({ productId: i.productId, flavorId: i.flavorId, stockLotId: i.stockLotId, ifNotFormed: i.ifNotFormed, qty: i.qty })));
     const newDate = data.pickupDate ?? oldDate;
     const dateChanged = newDate !== oldDate;
+    if (dateChanged && order.groupId && await tx.order.findFirst({ where: { groupId: order.groupId, id: { not: order.id }, pickupDate: toDbDate(newDate) }, select: { id: true } })) {
+      throw new AppError('VALIDATION', { extra: { fields: { pickupDate: copy.errors.fields.pickupDate }, pickupDate: newDate } });
+    }
     const newCart = data.items ? mergeLines(data.items.map(line => {
       const matches = oldCart.filter(old => old.productId === line.productId && (old.flavorId ?? null) === (line.flavorId ?? null));
       const old = matches.find(old => line.stockLotId !== undefined && old.stockLotId === line.stockLotId) ?? (matches.length === 1 ? matches[0] : undefined);
@@ -633,13 +640,14 @@ export async function adminEditOrder(
     let couponId = order.couponId;
     let discountCents = Math.min(order.discountCents, totals.subtotalCents);
     let gift = order.items.filter(i=>i.isGift);
-    if (couponId && isOccupying(order.status)) {
+    if (couponId && isOccupying(order.status) && (!order.groupId || itemsChanged || dateChanged || newWechatId !== order.wechatId)) {
       const coupon = await tx.drawCoupon.findUnique({where:{id:couponId}});
       let valid = false;
       try {
         if (coupon && isOccupying(order.status)) {
           await findOrderCoupon(tx,coupon.code,newWechatId,newDate,now,order.id);
-          const applied = orderCouponPricing(coupon,totals.subtotalCents,totals.deliveryFeeCents);
+          const siblings = order.groupId ? await tx.order.aggregate({ where: { groupId: order.groupId, id: { not: order.id }, status: { notIn: ['CANCELLED', 'REJECTED'] } }, _sum: { subtotalCents: true } }) : null;
+          const applied = orderCouponPricing(coupon,totals.subtotalCents,totals.deliveryFeeCents,totals.subtotalCents + (siblings?._sum.subtotalCents ?? 0));
           discountCents = applied.discountCents;
           valid = true;
         }
@@ -755,5 +763,32 @@ export async function adminEditOrder(
     });
     if (violations.length > 0) await auditOverride(tx, order.id, violations, data.reason, now);
     return summaryOf(updated);
+  });
+}
+
+
+/** D200: one date or all currently cancellable parts, in one transaction. */
+export async function customerCancel(db: DbClient, input: { viewToken: string; pickupDate?: string }, now: Date): Promise<CustomerCancelResult> {
+  if (typeof input?.viewToken !== 'string' || !input.viewToken) throw new AppError('NOT_FOUND');
+  const head = await db.order.findUnique({ where: { viewToken: input.viewToken } });
+  if (!head) throw new AppError('NOT_FOUND');
+  if (!head.groupId) {
+    if (input.pickupDate && input.pickupDate !== fromDbDate(head.pickupDate)) throw new AppError('NOT_FOUND');
+    return customerCancelPart(db, input, now);
+  }
+  return runLocked(db, async tx => {
+    const key = `order-group:${head.groupId}`;
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${key}, 0))`;
+    const members = await tx.order.findMany({ where: { groupId: head.groupId }, orderBy: [{ pickupDate: 'asc' }, { seq: 'asc' }] });
+    await lockOpenDates(tx, members.map(p => fromDbDate(p.pickupDate)));
+    const selected = input.pickupDate ? members.filter(p => fromDbDate(p.pickupDate) === input.pickupDate) : members.filter(p => customerCanCancel(p.status, now, p.cutoffAt));
+    if (input.pickupDate && !selected.length) throw new AppError('NOT_FOUND');
+    if (!selected.length && members.some(p => p.status !== 'CANCELLED')) throw new AppError('NOT_CANCELLABLE');
+    let result: CustomerCancelResult = { status: 'CANCELLED', alreadyCancelled: true, notificationId: null };
+    for (const part of selected) {
+      try { const next = await customerCancelPart(db, { viewToken: part.viewToken }, now, tx); if (!next.alreadyCancelled) result = next; }
+      catch (e) { if (e instanceof AppError) throw new AppError(e.code, { message: e.message, extra: { ...e.extra, pickupDate: fromDbDate(part.pickupDate) } }); throw e; }
+    }
+    return result;
   });
 }

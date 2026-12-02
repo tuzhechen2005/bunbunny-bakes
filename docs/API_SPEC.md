@@ -770,8 +770,7 @@ products before showing the intended eight-slot wheel. Stable slot indices follo
 
 Order integration:
 
-- `POST /api/orders` additionally accepts `couponCode?`, `giftFlavorId?`. Same for owner create
-  service. Never send gifts inside `items`; server appends them after pricing paid items.
+- `POST /api/orders` additionally accepts `couponCode?`, `giftFlavorId?`. D199: admin create does not accept coupons. Never send gifts inside `items`; server appends them after pricing paid items.
 - `POST /api/availability` accepts those fields plus `wechatId,pickupDate` when couponCode is
   supplied. Adds `couponPreview` (quote shape) and pricing.discountCents; dates include gift
   capacity when threshold is met; dates after pickupEndDate are omitted. Paid-cart quantity limits exclude the server-owned gift; gift split/reduce hints are omitted. Quote is display-only; create always recomputes under lock.
@@ -789,3 +788,75 @@ null without a quote, `{valid:true,...quoteFields}` on success, or `{valid:false
 for coupon AppErrors; invalid coupons leave normal availability/pricing intact. Rate-limit errors
 remain HTTP 429. Per-IP-hash 10-minute buckets are independent: spin 10, lookup 60, quote 120,
 availability with couponCode 120 (including requests without pickupDate).
+
+## 一单多天取货（D200，owner 12/01；UI 接入契约）
+
+现有单日请求/响应保持不变；单日响应 **省略 parts**，数据库 groupId 为 null。小小仍使用单日形状。
+
+### 创建
+
+`POST /api/orders` 新增替代形状（不要同时发送单日 items/pickupDate）：
+
+```json
+{"parts":[{"pickupDate":"2026-12-08","items":[{"productId":"<uuid>","qty":2}]},{"pickupDate":"2026-12-10","items":[{"productId":"<uuid>","qty":4}]}],"fulfillment":"PICKUP","wechatId":"wx","note":"","couponCode":"<optional>","giftFlavorId":null,"idempotencyKey":"<uuid-v4>","website":""}
+```
+
+parts 2–4 个、日期不同、每部分 items 非空；行支持原有 flavorId/stockLotId/ifNotFormed。
+多日 idempotencyKey 必填；同一键重试返回原组（200），首次创建 201：
+
+```json
+{"orderNo":"1208-001","viewToken":"<earliest-token>","url":"/o/<earliest-token>","parts":[{"pickupDate":"2026-12-08","orderNo":"1208-001"},{"pickupDate":"2026-12-10","orderNo":"1210-001"}]}
+```
+
+最早部分按 pickupDate、seq 升序决定，与客户端提交顺序无关。所有金额服务端计算，逐日运费/免运门槛。
+任一天失败全组回滚；HTTP 状态及 error 保持原码，服务层 `extra.pickupDate` 在 JSON 中展开为顶层 pickupDate：
+`{"error":"FULL","message":"…","pickupDate":"2026-12-10"}`。
+
+`POST /api/admin/orders` 接受相同多日形状；每个 parts 元素可加 `override:true,reason:"…"`，
+超限原因只对该部分生效。后台不接受 couponCode/giftFlavorId（D199）。创建为 CONFIRMED，不发抽奖码。
+多日响应在上述公共字段之外保留原有 `id`、`viewUrl`。创建入队一封含全部部分的 NEW_ORDER。
+
+### 券报价 / 可用性
+
+`POST /api/draw/quote` 接受上述 parts + fulfillment/wechatId/couponCode/giftFlavorId（无需幂等键）。
+返回现有报价字段，金额和 missingCents 按整组；新增 `partDate` 为优惠承载日期。
+COUPON 选最大商品小计部分、同额取最早；GIFT 选最早。capacityAvailable 检查承载部分含赠品的容量。
+折扣沿用 `min(券金额,承载部分小计)`；门槛使用整组商品小计，不含运费/赠品。
+
+`POST /api/availability` 也接受 parts + fulfillment，可选 couponCode/wechatId/giftFlavorId。
+多日返回：
+
+```json
+{"couponPreview":null,"orderingEnabled":true,"pricing":{"subtotalCents":1397,"deliveryFeeCents":1000,"discountCents":0,"totalCents":2397},"parts":[{"pickupDate":"2026-12-08","state":"AVAILABLE","cutoffAt":"<ISO>","cutoffLabel":"…","cartProblems":[],"pricing":{"subtotalCents":498,"deliveryFeeCents":500,"discountCents":0,"totalCents":998,"freeDeliveryGapCents":2002,"lines":[]}}]}
+```
+
+示例只列一个部分，实际逐一返回所有请求部分。每部分 pricing 保留 priceCart 的逐行金额；
+state 为原可用性状态或 DATE_CLOSED；只有 AVAILABLE 提供 cutoffAt/cutoffLabel。
+couponPreview 为原报价形状加 partDate，或 `{valid:false,reason}`，无券为 null。报价不保留名额。
+
+### 客户视图 / 取消
+
+`GET /api/o/{token}`：组内任何 token 均返回同一个组视图，顶层 orderNo 是最早部分；
+顶层 totalCents/subtotalCents/deliveryFeeCents/discountCents 合计有效部分，canCancel 表示至少一部分可取消。
+新增 `parts` 按日期、序号排序；每部分含现有单日客户视图字段（orderNo,pickupDate,pickupDateLabel,
+statusText,statusKind,fulfillment,items,金额,canCancel 等）及 `cutoffAt` ISO。客户仍看不到 paid、内部 ID/名额。
+状态必须按 parts 展示；顶层原有状态/商品字段保留最早部分值供兼容，不代表整组状态。drawCode/drawUsed/drawState
+在顶层代表整组唯一抽奖码。
+
+`POST /api/o/{token}/cancel`：`{"pickupDate":"2026-12-10"}` 只取消该部分；`{}` 或旧的空 body
+取消所有仍可取消部分，已经过截止/进入制作等部分保留。指定不可取消日期返回原错误并带 pickupDate；
+不存在的组内日期 NOT_FOUND。成功保持 `{status:"CANCELLED"}`，客户端重新 GET 获取各部分状态/剩余总额。
+取消券承载部分按 D197 返券；取消其他部分 **不** 改优惠，即便剩余小计不足门槛（规则 5）。
+持码部分取消/拒绝时把码转至最早有效部分，全部取消才退休；不重复发码。
+
+### 后台查询与付款
+
+`GET /api/admin/orders` 新增 `groupId=<uuid>` 过滤器，可与原日期/status 等过滤组合。
+列表仍逐日逐部分分页，分组行新增：
+`group:{id,size,totalCents,paid,partNos:string[]}`。size/partNos 包含全部部分，totalCents/paid 仅计有效部分；
+没有有效部分时 totalCents=0、paid=false。其他筛选不缩小 group 汇总范围。
+
+详情新增 `group:{id,size,totalCents,paid,partNos,parts:[{id,pickupDate,orderNo,status,totalCents}]}`；
+viewUrl 指向组最早部分。状态/编辑继续传单部分 id 和该部分 expectedUpdatedAt；改单不能把日期改为同组已有日期（VALIDATION）。
+付款接口请求/响应不变；操作任何部分的 paid/method 会在一次事务中设置/清除全部有效部分的
+paid/paidMethod/paidAt，并逐部分审计、更新 updatedAt。UI 写入后须刷新兄弟部分的版本。

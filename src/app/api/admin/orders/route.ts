@@ -5,6 +5,7 @@ import { adminHandler, parseQuery } from "@/server/adminRoute";
 import { prisma } from "@/server/db";
 import { createAdminOrder, type AdminCreateInput } from "@/server/orders";
 import { listOrders, listOrdersQuerySchema, viewUrlOf } from "@/server/orderQueries";
+import { sendAfterResponse } from "@/server/outboxSend";
 import { readJsonObject } from "@/server/orderRouteBody";
 
 export const GET = adminHandler(async ({ request, now }) => {
@@ -15,8 +16,9 @@ export const GET = adminHandler(async ({ request, now }) => {
 export const POST = adminHandler(async ({ request, now }) => {
   const body = await readJsonObject(request);
   const created = await createAdminOrder(prisma, body as unknown as AdminCreateInput, now);
+  sendAfterResponse(prisma, created.notificationId, now);
   return Response.json(
-    { id: created.id, orderNo: created.orderNo, viewUrl: viewUrlOf(created.viewToken) },
-    { status: 201 },
+    { id: created.id, orderNo: created.orderNo, viewUrl: viewUrlOf(created.viewToken), ...(created.parts ? { viewToken: created.viewToken, url: `/o/${created.viewToken}`, parts: created.parts } : {}) },
+    { status: created.replayed ? 200 : 201 },
   );
 });

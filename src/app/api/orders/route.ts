@@ -44,6 +44,7 @@ export async function POST(request: Request): Promise<Response> {
     const now = new Date();
     // Whitelist: nothing but these fields is read; createCustomerOrder validates them with Zod.
     const input = {
+      ...(b.parts !== undefined ? { parts: b.parts } : {}),
       items: b.items,
       couponCode: b.couponCode,
       giftFlavorId: b.giftFlavorId,
@@ -60,7 +61,7 @@ export async function POST(request: Request): Promise<Response> {
     sendAfterResponse(prisma, created.notificationId, now);
 
     return NextResponse.json(
-      { orderNo: created.orderNo, viewToken: created.viewToken, url: `/o/${created.viewToken}` },
+      { orderNo: created.orderNo, viewToken: created.viewToken, url: `/o/${created.viewToken}`, ...(created.parts ? { parts: created.parts } : {}) },
       { status: created.replayed ? 200 : 201 },
     );
   } catch (e) {

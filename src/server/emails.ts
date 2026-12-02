@@ -76,6 +76,15 @@ function itemLines(items: { productId: string; nameSnapshot: string; flavorId?: 
 
 async function renderNewOrder(db: DbClient, n: NotificationToRender): Promise<RenderedEmail> {
   const order = await loadOrder(db, n);
+  if (order.groupId) {
+    const parts = await db.order.findMany({ where: { groupId: order.groupId }, include: { items: true }, orderBy: [{ pickupDate: 'asc' }, { seq: 'asc' }] });
+    const rendered = await Promise.all(parts.map(p => renderSingleNewOrder(p)));
+    return { subject: fill(t.newOrder.subject, { orderNo: parts[0].orderNo, pickupLabel: parts.map(p => dayLabel(fromDbDate(p.pickupDate))).join(' / '), fulfillment: order.fulfillment === 'DELIVERY' ? copy.customer.order.delivery : copy.customer.order.pickup, total: formatCents(parts.filter(p => !['CANCELLED', 'REJECTED'].includes(p.status)).reduce((n, p) => n + p.totalCents, 0)) }), text: rendered.map(r => r.text).join('\n\n') };
+  }
+  return renderSingleNewOrder(order);
+}
+
+function renderSingleNewOrder(order: Awaited<ReturnType<typeof loadOrder>>): RenderedEmail {
   const pickupLabel = dayLabel(fromDbDate(order.pickupDate));
   const fulfillment =
     order.fulfillment === "DELIVERY" ? copy.customer.order.delivery : copy.customer.order.pickup;
